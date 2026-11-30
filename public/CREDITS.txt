@@ -1,0 +1,6 @@
+트램라인 스토리즈 — 한글판
+원본 절차적 지오메트리, 캔버스 질감, 인터페이스, 합성 오디오를 사용했습니다.
+Urbanist: Google Fonts / Corey Hu, SIL 오픈 글꼴 라이선스(fonts/Urbanist-OFL.txt).
+Barlow: SIL 오픈 글꼴 라이선스(fonts/OFL.txt).
+Noto Sans CJK KR: SIL 오픈 글꼴 라이선스(fonts/NotoSansCJK-OFL.txt).
+Three.js, React, Vite, Phosphor Icons는 각 패키지 라이선스를 유지합니다.

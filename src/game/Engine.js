@@ -1,0 +1,720 @@
+import { createCourierVehicle } from './courierVehicle.js';
+import * as THREE from 'three';
+import { createWorld, createTrafficCar, createPerson, disposeScene } from './world.js';
+import { GameAudio } from './audio.js';
+import { MISSIONS, SPAWN, VEHICLES, WORLD, districtAt, writeSave } from './data.js';
+import { clamp, lerp, distance, seededRandom, circleBoxCollision, sweptCheckpoint, roadRoute, nearestRoad } from './rules.js';
+
+const CAMERA_TARGET = new THREE.Vector3();
+const LOOK_TARGET = new THREE.Vector3();
+const TWO_PI = Math.PI * 2;
+
+export default class GameEngine {
+  constructor(container, save, callbacks) {
+    this.container = container; this.save = save; this.callbacks = callbacks; this.disposed = false;
+    this.keys = new Set(); this.virtualKeys = new Set(); this.paused = false; this.ready = false; this.moving = false;
+    this.lastTime = 0; this.time = 0; this.accumulator = 0; this.lastHud = 0; this.lastSave = 0;
+    this.carPosition = new THREE.Vector3(SPAWN.x, .03, SPAWN.z);
+    this.heading = SPAWN.heading; this.cameraHeading = SPAWN.heading; this.speed = 0; this.sideSpeed = 0; this.steer = 0;
+    this.health = 100; this.nitro = 100; this.wanted = 0; this.heat = 0; this.escapeTimer = 0; this.bustedTimer = 0; this.pursuitTime = 0;
+    this.totalDistance = save.distance || 0; this.cameraMode = 0; this.intro = true; this.boosting = false;
+    this.onFoot = false; this.footPosition = new THREE.Vector3(); this.footHeading = 0; this.mission = null; this.waypoint = null;
+    this.nearMissCooldown = 0; this.collisionCooldown = 0; this.police = []; this.traffic = []; this.pedestrians = [];
+    this.notifications = []; this.routePoints = []; this.routeRefresh = 0; this.random = seededRandom(2026);
+    this.audio = new GameAudio(save.settings);
+    this.init();
+  }
+
+  async init() {
+    try {
+      this.callbacks.onLoad(8, '도시를 준비하고 있습니다');
+      this.scene = new THREE.Scene(); this.scene.fog = new THREE.FogExp2('#ddd7cb', .0016);
+      this.camera = new THREE.PerspectiveCamera(53, 1, .15, 1750);
+      this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', alpha: false });
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.16;
+      this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFShadowMap;
+      this.renderer.domElement.setAttribute('aria-label', '운전할 수 있는 3D 도시. W A S D 또는 방향키로 주행하세요.');
+      this.renderer.domElement.setAttribute('tabindex', '0');
+      this.container.appendChild(this.renderer.domElement);
+      const hemi = this.hemi = new THREE.HemisphereLight('#d2e4e9', '#726071', 1.65); this.scene.add(hemi);
+      const sun = this.sun = new THREE.DirectionalLight('#ffe0ae', 3.4);
+      sun.position.set(-100, 140, 90); sun.castShadow = true;
+      sun.shadow.mapSize.set(1024, 1024); sun.shadow.camera.near = 10; sun.shadow.camera.far = 420;
+      sun.shadow.camera.left = -70; sun.shadow.camera.right = 70; sun.shadow.camera.top = 70; sun.shadow.camera.bottom = -70;
+      sun.shadow.bias = -.00035; sun.shadow.normalBias = .12; sun.shadow.radius = 2;
+      this.scene.add(sun, sun.target);
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const envCanvas = document.createElement('canvas'); envCanvas.width = 256; envCanvas.height = 128;
+      const envCtx = envCanvas.getContext('2d'), envGradient = envCtx.createLinearGradient(0, 0, 0, 128);
+      envGradient.addColorStop(0, '#78969f'); envGradient.addColorStop(.45, '#d9e5ef'); envGradient.addColorStop(.51, '#f6e4ca'); envGradient.addColorStop(.58, '#af8c7c'); envGradient.addColorStop(1, '#5a4652');
+      envCtx.fillStyle = envGradient; envCtx.fillRect(0, 0, 256, 128);
+      const envTexture = new THREE.CanvasTexture(envCanvas); envTexture.mapping = THREE.EquirectangularReflectionMapping; envTexture.colorSpace = THREE.SRGBColorSpace;
+      this.environment = pmrem.fromEquirectangular(envTexture);
+      this.scene.environment = this.environment.texture; this.scene.environmentIntensity = .6;
+      envTexture.dispose(); pmrem.dispose();
+      // Yield one paint so the loading UI appears before geometry generation.
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      if (this.disposed) return;
+      if (document.fonts) await document.fonts.load('600 61px "Moro Sans"', '트램라인 포트 모로');
+      if (this.disposed) return;
+      this.world = createWorld(this.scene);
+      this.callbacks.onLoad(46, '트램라인 대로를 여는 중입니다');
+      this.createPlayer(); this.createTraffic(); this.createPedestrians(); this.createMarkers(); this.createEffects();
+      this.callbacks.onLoad(64, '차량이 기다리고 있습니다');
+      const carPromise = this.loadCar();
+      await Promise.race([carPromise, new Promise(resolve => { this.assetFallbackTimer = setTimeout(resolve, 12000); })]);
+      clearTimeout(this.assetFallbackTimer);
+      if (this.disposed) return;
+      this.setSettings(this.save.settings, false);
+      this.bindEvents(); this.resize();
+      const portrait = this.camera.aspect < .85;
+      this.camera.position.set(this.carPosition.x + (portrait ? 4.4 : 3.8), portrait ? 4.7 : 3.8, this.carPosition.z + (portrait ? 13 : 9.5));
+      this.look = new THREE.Vector3(this.carPosition.x - (portrait ? 3.2 : 3.8), portrait ? -3.2 : .7, this.carPosition.z - (portrait ? 10 : 8));
+      this.camera.lookAt(this.look);
+      this.ready = true; this.renderDirty = true; this.callbacks.onLoad(100, '포트 모로에 오신 것을 환영합니다');
+      if (import.meta.env.DEV) {
+        window.__CITY_STORIES__ = this;
+        if (new URLSearchParams(window.location.search).has('capture')) this.paused = true;
+      }
+      this.emitHud(); this.callbacks.onReady(this);
+      this.frame = requestAnimationFrame(this.loop);
+    } catch (error) {
+      console.error('도시를 시작할 수 없습니다:', error);
+      this.callbacks.onError('3D 도시를 시작할 수 없습니다. WebGL이 활성화된 브라우저에서 새로고침해 주세요.');
+    }
+  }
+
+  createPlayer() {
+    this.car = new THREE.Group(); this.car.name = 'Player vehicle'; this.car.position.copy(this.carPosition); this.scene.add(this.car);
+    this.fallbackCar = createTrafficCar(this.save.paint); this.car.add(this.fallbackCar);
+    this.person = createPerson('#b56148', '#435778'); this.person.visible = false; this.scene.add(this.person);
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const ctx = c.getContext('2d'), g = ctx.createRadialGradient(64, 64, 9, 64, 64, 61);
+    g.addColorStop(0, 'rgba(8,16,13,.7)'); g.addColorStop(.55, 'rgba(8,16,13,.35)'); g.addColorStop(1, 'rgba(8,16,13,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, 128, 128);
+    this.shadowTexture = new THREE.CanvasTexture(c);
+    this.contactShadow = new THREE.Mesh(new THREE.PlaneGeometry(4.8, 7.8), new THREE.MeshBasicMaterial({ map: this.shadowTexture, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+    this.contactShadow.rotation.x = -Math.PI / 2; this.contactShadow.position.y = .02; this.car.add(this.contactShadow);
+    const tailMat = new THREE.MeshBasicMaterial({ color: '#f74224', transparent: true, opacity: .65 });
+    this.brakeLights = [];
+    for (const x of [-.69, .69]) {
+      const light = new THREE.Mesh(new THREE.RingGeometry(.105, .145, 24), tailMat);
+      light.position.set(x, .81, 2.25); this.car.add(light); this.brakeLights.push(light);
+    }
+    this.headlight = new THREE.SpotLight('#e0e9d1', 0, 65, .55, .65, 1.3);
+    this.headlight.position.set(0, .7, -2); this.headlight.target.position.set(0, .1, -35); this.car.add(this.headlight, this.headlight.target);
+  }
+
+  async loadCar() {
+    const { model, bodyMaterial, wheels } = createCourierVehicle(this.save.paint);
+    this.carModel = model; this.bodyMaterial = bodyMaterial; this.wheels = wheels;
+    this.car.remove(this.fallbackCar); disposeScene(this.fallbackCar);
+    this.car.add(model); this.setVehicle(this.save.vehicle, false); this.renderDirty = true;
+  }
+
+  createTraffic() {
+    const random = seededRandom(771);
+    const colors = ['#bfc0b6', '#586263', '#b8a68d', '#4c696e', '#9d553d', '#ddddcd', '#303e3a'];
+    for (let i = 0; i < 30; i++) {
+      const mesh = createTrafficCar(colors[i % colors.length]);
+      const vertical = i % 2 === 0, road = (Math.floor(random() * 9) - 4) * 120;
+      const dir = random() > .5 ? 1 : -1, lane = dir * 6;
+      const along = random() * 1120 - 560;
+      mesh.position.set(vertical ? road + lane : along, .025, vertical ? along : road + lane);
+      if (distance(mesh.position, this.carPosition) < 25) mesh.position.z -= 75;
+      mesh.rotation.y = vertical ? dir === 1 ? 0 : Math.PI : dir === 1 ? Math.PI / 2 : -Math.PI / 2;
+      mesh.visible = distance(mesh.position, this.carPosition) < 225;
+      this.scene.add(mesh);
+      this.traffic.push({ mesh, vertical, road, dir, speed: 9 + random() * 7, baseSpeed: 9 + random() * 7, stopped: 0, nearMiss: false });
+    }
+    // A few parked cars give the opening boulevard scale without blocking the lane.
+    for (let i = 0; i < 8; i++) {
+      const car = createTrafficCar(colors[(i + 3) % colors.length]);
+      car.position.set(i % 2 ? -14 : 14, .02, 175 - i * 28); car.rotation.y = i % 2 ? Math.PI : 0; this.scene.add(car);
+    }
+  }
+
+  createPedestrians() {
+    const random = seededRandom(947), colors = ['#bba991', '#384c4e', '#9b7862', '#687c71', '#a2a691', '#687381'];
+    for (let i = 0; i < 40; i++) {
+      const person = createPerson(colors[i % colors.length], i % 3 ? '#af8160' : '#76513b');
+      const x = i < 16 ? (i % 2 ? -20 : 20) : (Math.floor(random() * 6) - 3) * 120 + (i % 2 ? -20 : 20);
+      const z = i < 16 ? random() * 460 - 260 : random() * 900 - 450;
+      person.position.set(x, .27, z); person.rotation.y = i % 2 ? 0 : Math.PI;
+      person.visible = distance(person.position, this.carPosition) < 115;
+      this.scene.add(person); this.pedestrians.push({ mesh: person, z, dir: i % 2 ? -1 : 1, speed: .55 + random() * .65, phase: random() * 10 });
+    }
+  }
+
+  createMarkers() {
+    this.marker = new THREE.Group(); this.scene.add(this.marker); this.marker.visible = false;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(7, .12, 8, 64), new THREE.MeshBasicMaterial({ color: '#ed9278', transparent: true, opacity: .85 }));
+    ring.rotation.x = Math.PI / 2; ring.position.y = .22; this.marker.add(ring);
+    this.markerRing = ring;
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(6.9, 6.9, 15, 48, 1, true), new THREE.ShaderMaterial({
+      uniforms: { tint: { value: new THREE.Color('#f2aa7f') } }, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+      fragmentShader: 'uniform vec3 tint;varying vec2 vUv;void main(){gl_FragColor=vec4(tint,pow(1.-vUv.y,3.)*.15);}',
+    }));
+    beam.position.y = 7.5; this.marker.add(beam);
+    this.markerArrow = new THREE.Mesh(new THREE.ConeGeometry(1, 1.6, 4), new THREE.MeshBasicMaterial({ color: '#f2aa7f' }));
+    this.markerArrow.rotation.z = Math.PI; this.markerArrow.position.y = 5; this.marker.add(this.markerArrow);
+    const routeMat = new THREE.MeshBasicMaterial({ color: '#dbea7c', transparent: true, opacity: .66, depthWrite: false });
+    const shape = new THREE.Shape(); shape.moveTo(-.5, -.4); shape.lineTo(0, .2); shape.lineTo(.5, -.4); shape.lineTo(.5, .04); shape.lineTo(0, .65); shape.lineTo(-.5, .04); shape.closePath();
+    this.routeMesh = new THREE.InstancedMesh(new THREE.ShapeGeometry(shape), routeMat, 180);
+    this.routeMesh.count = 0; this.routeMesh.frustumCulled = false; this.scene.add(this.routeMesh);
+  }
+
+  createEffects() {
+    const tireMat = new THREE.MeshBasicMaterial({ color: '#29302b', transparent: true, opacity: .26, depthWrite: false });
+    this.tireMarks = new THREE.InstancedMesh(new THREE.PlaneGeometry(.22, .95), tireMat, 280);
+    this.tireMarks.count = 0; this.tireMarks.frustumCulled = false; this.scene.add(this.tireMarks); this.tireIndex = 0;
+    this.sparks = new THREE.Group(); this.scene.add(this.sparks); this.sparkPool = [];
+    const sparkGeo = new THREE.SphereGeometry(.045, 4, 3), sparkMat = new THREE.MeshBasicMaterial({ color: '#f3c87a' });
+    for (let i = 0; i < 28; i++) { const m = new THREE.Mesh(sparkGeo, sparkMat); m.visible = false; this.sparks.add(m); this.sparkPool.push({ mesh: m, life: 0, velocity: new THREE.Vector3() }); }
+    this.birdGeometry = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-.65, .25, 0), new THREE.Vector3(0, 0, 0), new THREE.Vector3(.65, .25, 0)]);
+    this.birds = new THREE.Group(); const birdMat = new THREE.LineBasicMaterial({ color: '#52605a' });
+    for (let i = 0; i < 12; i++) { const m = new THREE.Line(this.birdGeometry, birdMat); m.position.set(i * 7 - 30, 67 + Math.sin(i) * 5, -200 + i * 5); this.birds.add(m); }
+    this.scene.add(this.birds);
+  }
+
+  bindEvents() {
+    this.handleKeyDown = event => {
+      if (event.target?.matches('input,select,textarea')) return;
+      const key = event.key.toLowerCase();
+      if (!this.paused && ['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(key)) event.preventDefault();
+      this.audio.start();
+      if (!event.repeat) {
+        if (key === 'escape' || key === 'p') { this.callbacks.onAction('pause'); return; }
+        if (key === 'm') { this.callbacks.onAction('map'); return; }
+        if (key === 'j') { this.callbacks.onAction('missions'); return; }
+        if (key === 'g') { this.callbacks.onAction('garage'); return; }
+        if (key === '?' || key === 'f1') { event.preventDefault(); this.callbacks.onAction('help'); return; }
+        if (!this.paused) {
+          if (key === 'c') this.cycleCamera();
+          if (key === 'e') this.toggleVehicle();
+          if (key === 'r') this.recover();
+          if (key === 'h') this.audio.effect('horn');
+          if (key === 'q') this.nextRadio();
+          if (key === 'enter' && !this.mission) { this.callbacks.onAction('missions'); return; }
+        }
+      }
+      if (this.paused) return;
+      this.keys.add(key);
+      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key) && !this.paused) this.intro = false;
+    };
+    this.handleKeyUp = event => this.keys.delete(event.key.toLowerCase());
+    this.handleBlur = () => { this.keys.clear(); this.virtualKeys.clear(); };
+    this.handleVisibility = () => { if (document.hidden) { this.handleBlur(); if (this.ready && !this.paused) this.callbacks.onAction('blur'); } };
+    this.handlePointer = () => this.audio.start();
+    window.addEventListener('keydown', this.handleKeyDown); window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleBlur); document.addEventListener('visibilitychange', this.handleVisibility);
+    this.container.addEventListener('pointerdown', this.handlePointer);
+    this.resizeObserver = new ResizeObserver(() => this.resize()); this.resizeObserver.observe(this.container);
+  }
+
+  resize() {
+    if (!this.renderer) return;
+    const width = this.container.clientWidth, height = this.container.clientHeight;
+    this.renderer.setSize(width, height); this.camera.aspect = width / Math.max(height, 1); this.camera.updateProjectionMatrix(); this.renderDirty = true;
+  }
+
+  input(key) { return this.keys.has(key) || this.virtualKeys.has(key); }
+  touchInput(key, down) { this.audio.start(); if (down) { this.virtualKeys.add(key); this.intro = false; } else this.virtualKeys.delete(key); }
+  setPaused(paused) { this.paused = paused; this.renderDirty = true; this.handleBlur?.(); this.emitHud(); }
+
+  loop = milliseconds => {
+    if (this.disposed) return;
+    const now = milliseconds / 1000;
+    const dt = Math.min(this.lastTime ? now - this.lastTime : 1 / 60, .2); this.lastTime = now;
+    if (!this.paused) {
+      this.accumulator += dt;
+      while (this.accumulator >= 1 / 60) { this.update(1 / 60); this.accumulator -= 1 / 60; }
+    }
+    if (!this.paused || this.renderDirty) this.updateCamera(dt);
+    if (this.time - this.lastHud > .08) { this.emitHud(); this.lastHud = this.time; }
+    this.audio.update(this.speed, this.input('w') || this.input('arrowup'), this.wanted, this.time, this.paused);
+    if (!this.paused || this.renderDirty) {
+      this.renderer.render(this.scene, this.camera);
+      this.renderDirty = false;
+    }
+    this.frame = requestAnimationFrame(this.loop);
+  };
+
+  update(dt) {
+    this.time += dt; this.collisionCooldown = Math.max(0, this.collisionCooldown - dt); this.nearMissCooldown = Math.max(0, this.nearMissCooldown - dt);
+    const previous = this.getPosition().clone();
+    this.readGamepad();
+    if (this.onFoot) this.updateFoot(dt); else this.updateDriving(dt);
+    this.updateTraffic(dt); this.updatePolice(dt); this.updateMission(dt, previous); this.updateEffects(dt);
+    for (const p of this.pedestrians) {
+      p.mesh.visible = distance(p.mesh.position, this.getPosition()) < 115;
+      if (!p.mesh.visible) continue;
+      p.mesh.position.z += p.dir * p.speed * dt;
+      if (Math.abs(p.mesh.position.z - p.z) > 32) { p.dir *= -1; p.mesh.rotation.y += Math.PI; }
+      p.mesh.userData.animate(this.time * p.speed * 5 + p.phase);
+    }
+    this.birds.position.x = Math.sin(this.time * .018) * 150;
+    this.birds.position.z = Math.cos(this.time * .014) * 60;
+    if (this.marker.visible) { this.markerArrow.position.y = 5 + Math.sin(this.time * 2) * .4; this.markerArrow.rotation.y += dt * .6; }
+    this.world.ocean.material.uniforms.time.value = this.time;
+    if (this.time - this.routeRefresh > 1.5) { this.refreshRoute(); this.routeRefresh = this.time; }
+    if (this.time - this.lastSave > 12) { this.persist(); this.lastSave = this.time; }
+  }
+
+  readGamepad() {
+    const pad = navigator.getGamepads?.()?.[0];
+    this.gamepad = { steer: 0, throttle: 0, brake: 0, boost: false, handbrake: false };
+    if (!pad) return;
+    this.gamepad.steer = Math.abs(pad.axes[0] || 0) > .12 ? pad.axes[0] : 0;
+    this.gamepad.throttle = pad.buttons[7]?.value || 0; this.gamepad.brake = pad.buttons[6]?.value || 0;
+    this.gamepad.boost = pad.buttons[0]?.pressed; this.gamepad.handbrake = pad.buttons[1]?.pressed;
+    if (this.gamepad.throttle || this.gamepad.steer) { this.intro = false; this.audio.start(); }
+  }
+
+  updateDriving(dt) {
+    if (this.mission?.countdown > 0) { this.speed = 0; this.sideSpeed = 0; return; }
+    const throttle = this.input('w') || this.input('arrowup') ? 1 : this.gamepad.throttle;
+    const brake = this.input('s') || this.input('arrowdown') ? 1 : this.gamepad.brake;
+    const handbrake = this.input(' ') || this.gamepad.handbrake;
+    const left = this.input('a') || this.input('arrowleft'), right = this.input('d') || this.input('arrowright');
+    const steering = clamp((left ? 1 : 0) - (right ? 1 : 0) - this.gamepad.steer, -1, 1);
+    this.steer = lerp(this.steer, steering * this.save.settings.sensitivity, 1 - Math.exp(-dt * 7));
+    const vehicle = VEHICLES.find(v => v.id === this.save.vehicle) || VEHICLES[0];
+    const power = vehicle.factor + this.save.upgrade * .075;
+    this.boosting = (this.input('shift') || this.gamepad.boost) && this.nitro > 1 && this.speed > 3 && throttle > 0;
+    const maxSpeed = (this.boosting ? 73 : 57) * power;
+    const acceleration = (this.boosting ? 28 : 16.5) * power;
+    if (throttle) this.speed += acceleration * throttle * (1 - Math.max(this.speed, 0) / (maxSpeed * 1.14)) * dt;
+    if (brake) this.speed -= (this.speed > 1 ? 35 : 9) * brake * dt;
+    if (!throttle && !brake) this.speed = Math.sign(this.speed) * Math.max(0, Math.abs(this.speed) - (1.1 + this.speed * this.speed * .0013) * dt);
+    if (handbrake) this.speed *= Math.exp(-dt * .75);
+    this.speed = clamp(this.speed, -13, maxSpeed);
+    if (this.health < 20) this.speed = clamp(this.speed, -8, 28);
+    const turnAmount = this.steer * (handbrake ? 1.55 : .95) * Math.min(Math.abs(this.speed) / 7, 1) * (this.speed < 0 ? -1 : 1) / (1 + Math.abs(this.speed) * .010);
+    this.heading = ((this.heading + turnAmount * dt + Math.PI * 3) % TWO_PI) - Math.PI;
+    this.sideSpeed = lerp(this.sideSpeed, -this.steer * this.speed * (handbrake ? .48 : .06), 1 - Math.exp(-dt * (handbrake ? 2.3 : 5.5)));
+    const dx = (-Math.sin(this.heading) * this.speed + Math.cos(this.heading) * this.sideSpeed) * dt;
+    const dz = (-Math.cos(this.heading) * this.speed - Math.sin(this.heading) * this.sideSpeed) * dt;
+    this.carPosition.x += dx; this.carPosition.z += dz;
+    this.resolveCollisions(this.carPosition, 1.25, true);
+    this.totalDistance += Math.hypot(dx, dz);
+    if (Math.abs(this.carPosition.x) > 590 || Math.abs(this.carPosition.z) > 590) {
+      this.carPosition.x = clamp(this.carPosition.x, -590, 590); this.carPosition.z = clamp(this.carPosition.z, -590, 590);
+      if (Math.abs(this.speed) > 6) this.impact(5); this.speed *= -.28;
+    }
+    this.car.position.copy(this.carPosition); this.car.rotation.y = this.heading;
+    if (this.carModel) {
+      this.carModel.rotation.z = lerp(this.carModel.rotation.z, -this.steer * Math.abs(this.speed) * .0007, .08);
+      this.carModel.rotation.x = lerp(this.carModel.rotation.x, brake && this.speed > 5 ? -.014 : throttle ? .006 : 0, .08);
+    }
+    for (const wheel of this.wheels || []) wheel.rotation.x -= this.speed * dt / .34;
+    for (const light of this.brakeLights) light.material.opacity = brake || handbrake ? 1 : .55;
+    this.nitro = clamp(this.nitro + (this.boosting ? -24 : 8.5) * dt, 0, 100);
+    if (handbrake && Math.abs(this.speed) > 12) this.addTireMarks();
+    if (Math.abs(this.speed) > 51 && this.wanted === 0) this.heat += dt * 2;
+    else if (!this.wanted) this.heat = Math.max(0, this.heat - dt * .5);
+    if (this.heat > 28 && !this.wanted) this.setWanted(1);
+    if (this.health <= 0) this.wreck();
+  }
+
+  updateFoot(dt) {
+    const forward = (this.input('w') || this.input('arrowup') ? 1 : 0) - (this.input('s') || this.input('arrowdown') ? 1 : 0);
+    const side = (this.input('d') || this.input('arrowright') ? 1 : 0) - (this.input('a') || this.input('arrowleft') ? 1 : 0);
+    const moving = forward || side; const running = this.input('shift');
+    if (moving) {
+      const angle = Math.atan2(-side, forward) + this.heading;
+      const speed = running ? 7.7 : 3.8;
+      this.footPosition.x -= Math.sin(angle) * speed * dt; this.footPosition.z -= Math.cos(angle) * speed * dt;
+      this.footHeading = angle; this.person.rotation.y = angle; this.totalDistance += speed * dt;
+      this.person.userData.animate(this.time * (running ? 12 : 7));
+    } else this.person.userData.animate(0);
+    this.resolveCollisions(this.footPosition, .38, false);
+    this.footPosition.x = clamp(this.footPosition.x, -585, 585); this.footPosition.z = clamp(this.footPosition.z, -585, 585);
+    this.person.position.copy(this.footPosition); this.person.position.y = .28;
+    this.speed = 0; this.boosting = false;
+  }
+
+  resolveCollisions(position, radius, car) {
+    for (const collider of this.world.colliders) {
+      if (position.x < collider.minX - 3 || position.x > collider.maxX + 3 || position.z < collider.minZ - 3 || position.z > collider.maxZ + 3) continue;
+      const hit = circleBoxCollision(position.x, position.z, radius, collider);
+      if (hit) {
+        position.x += hit.nx * hit.depth; position.z += hit.nz * hit.depth;
+        if (car && Math.abs(this.speed) > 2) {
+          this.impact(Math.min(24, Math.abs(this.speed) * .38));
+          this.speed *= -.22; this.sideSpeed *= -.1;
+        }
+      }
+    }
+  }
+
+  impact(amount) {
+    if (this.collisionCooldown > 0) return;
+    this.collisionCooldown = .65; this.health = Math.max(0, this.health - amount); this.audio.effect('impact'); this.shake = .18;
+    this.heat += amount * .3;
+    for (const p of this.sparkPool) {
+      p.life = .25 + this.random() * .4; p.mesh.visible = true;
+      p.mesh.position.copy(this.carPosition).add(new THREE.Vector3(-Math.sin(this.heading) * 2, .5, -Math.cos(this.heading) * 2));
+      p.velocity.set((this.random() - .5) * 8, this.random() * 5, (this.random() - .5) * 8);
+    }
+  }
+
+  updateTraffic(dt) {
+    for (const t of this.traffic) {
+      const p = t.mesh.position;
+      t.mesh.visible = distance(p, this.getPosition()) < 225;
+      if (t.stopped > 0) { t.stopped -= dt; continue; }
+      const along = t.vertical ? p.z : p.x;
+      const nearJunction = Math.abs(along - Math.round(along / 120) * 120);
+      const redLight = Math.floor(this.time / 12) % 2 === (t.vertical ? 0 : 1);
+      const targetSpeed = redLight && nearJunction > 22 && nearJunction < 29 ? 0 : t.baseSpeed;
+      t.speed = lerp(t.speed, targetSpeed, 1 - Math.exp(-dt * 3));
+      if (t.vertical) p.z -= t.dir * t.speed * dt; else p.x -= t.dir * t.speed * dt;
+      if (t.vertical && Math.abs(p.z) > 580) p.z *= -1;
+      if (!t.vertical && Math.abs(p.x) > 580) p.x *= -1;
+      const d = distance(p, this.carPosition);
+      if (!this.onFoot && d < 3.6 && Math.abs(p.x - this.carPosition.x) < 2 && Math.abs(p.z - this.carPosition.z) < 4.2) {
+        this.impact(Math.min(15, 4 + Math.abs(this.speed) * .18)); this.speed *= -.24; t.stopped = 2;
+        this.carPosition.x += this.carPosition.x > p.x ? .85 : -.85;
+      } else if (d < 5.8 && Math.abs(this.speed) > 25 && !t.nearMiss && this.nearMissCooldown === 0) {
+        t.nearMiss = true; this.nearMissCooldown = 2;
+        this.save.cash += 75; this.notify('아슬아슬했어요', '+75원 · 안전 운전에 주의하세요', 'bonus'); this.syncSave();
+      }
+      if (d > 15) t.nearMiss = false;
+    }
+  }
+
+  setWanted(level) {
+    this.wanted = clamp(level, 0, 5); this.escapeTimer = 0; this.bustedTimer = 0; this.pursuitTime = 0;
+    if (this.wanted && this.police.length < Math.min(level + 1, 4)) {
+      for (let i = this.police.length; i < Math.min(level + 1, 4); i++) {
+        const mesh = createTrafficCar('#303b3c', true);
+        const p = this.getPosition();
+        const spawn = nearestRoad(p.x + (i % 2 ? 90 : -90), p.z + 90 + i * 35);
+        mesh.position.set(spawn.x, .03, spawn.z); mesh.rotation.y = spawn.heading; this.scene.add(mesh);
+        this.police.push({ mesh, heading: spawn.heading, speed: 14, route: [], routeTime: 0 });
+      }
+      this.notify('포트 모로 경찰', '순찰차가 추적합니다. 시야를 끊으세요.', 'police');
+    }
+    if (!level) {
+      for (const p of this.police) { this.scene.remove(p.mesh); disposeScene(p.mesh); }
+      this.police = []; this.heat = 0;
+    }
+    this.emitHud();
+  }
+
+  updatePolice(dt) {
+    if (!this.wanted) return;
+    const target = this.getPosition(); let closest = Infinity;
+    for (const p of this.police) {
+      const d = distance(p.mesh.position, target); closest = Math.min(closest, d);
+      if (this.time - p.routeTime > 2) {
+        p.route = roadRoute(p.mesh.position, target); p.routeTime = this.time;
+        while (p.route.length > 1 && distance(p.mesh.position, p.route[0]) < 12) p.route.shift();
+      }
+      if (p.route.length > 1 && distance(p.mesh.position, p.route[0]) < 10) p.route.shift();
+      const next = d < 23 ? target : p.route[0] || target;
+      const desired = Math.atan2(-(next.x - p.mesh.position.x), -(next.z - p.mesh.position.z));
+      let diff = ((desired - p.heading + Math.PI * 3) % TWO_PI) - Math.PI;
+      p.heading = ((p.heading + clamp(diff, -dt * 1.7, dt * 1.7) + Math.PI * 3) % TWO_PI) - Math.PI;
+      p.speed = lerp(p.speed, (this.wanted > 1 ? 27 : 23) * (Math.abs(diff) > .65 ? .5 : 1), dt * 2);
+      p.mesh.position.x -= Math.sin(p.heading) * p.speed * dt; p.mesh.position.z -= Math.cos(p.heading) * p.speed * dt;
+      this.resolveCollisions(p.mesh.position, 1.1, false); p.mesh.rotation.y = p.heading;
+      const lights = p.mesh.userData.lights;
+      lights[0].visible = Math.sin(this.time * 13) > 0; lights[1].visible = !lights[0].visible;
+      if (d < 3.6 && !this.onFoot) { this.impact(3.2); this.speed *= .985; }
+    }
+    const unseen = closest > 64 || this.police.every(p => this.buildingBlocks(p.mesh.position, target));
+    this.pursuitTime += unseen ? 0 : dt;
+    if (this.pursuitTime > 45 && this.wanted < 5) {
+      this.setWanted(this.wanted + 1);
+      this.notify('추적 강화', '추가 순찰차가 합류합니다. 벗어날 길을 찾으세요.', 'police');
+    }
+    this.escapeTimer = unseen ? this.escapeTimer + dt : Math.max(0, this.escapeTimer - dt * .6);
+    if (closest < (this.onFoot ? 5 : 7) && Math.abs(this.speed) < 2.5) this.bustedTimer += dt; else this.bustedTimer = Math.max(0, this.bustedTimer - dt);
+    if (this.escapeTimer > 13) {
+      const reward = this.wanted * 650; this.setWanted(0); this.save.cash += reward; this.syncSave();
+      this.notify('추적 회피', `+${reward.toLocaleString('ko-KR')}원 · 다시 자유롭게 운전하세요`, 'success');
+      if (this.mission?.id === 'getaway' && this.mission.stage >= 2) this.completeMission();
+    }
+    if (this.bustedTimer >= 8) {
+      this.setWanted(0); this.save.cash = Math.max(0, this.save.cash - 750); this.syncSave();
+      if (this.mission) this.failMission('경찰에 붙잡혔습니다.');
+      this.recover(false); this.notify('체포됨', '750원 벌금 · 차량이 도로로 돌아왔습니다', 'error');
+    }
+  }
+
+  buildingBlocks(a, b) {
+    for (const box of this.world.colliders) {
+      let tMin = 0, tMax = 1;
+      for (const [axis, lo, hi] of [['x', 'minX', 'maxX'], ['z', 'minZ', 'maxZ']]) {
+        const delta = b[axis] - a[axis];
+        if (Math.abs(delta) < .0001) { if (a[axis] < box[lo] || a[axis] > box[hi]) { tMin = 2; break; } }
+        else {
+          const t1 = (box[lo] - a[axis]) / delta, t2 = (box[hi] - a[axis]) / delta;
+          tMin = Math.max(tMin, Math.min(t1, t2)); tMax = Math.min(tMax, Math.max(t1, t2));
+        }
+      }
+      if (tMin <= tMax && tMin > 0 && tMin < 1) return true;
+    }
+    return false;
+  }
+
+  startMission(id) {
+    const definition = MISSIONS.find(m => m.id === id); if (!definition || this.mission) return false;
+    this.audio.start(); this.setWanted(0); this.onFoot = false; this.person.visible = false;
+    this.carPosition.set(definition.start.x, .03, definition.start.z); this.heading = definition.start.heading;
+    this.car.position.copy(this.carPosition); this.car.rotation.y = this.heading;
+    this.speed = 0; this.sideSpeed = 0; this.health = 100; this.nitro = 100; this.intro = false;
+    this.mission = { ...definition, stage: 0, remaining: definition.time, elapsed: 0, countdown: 3.2, started: false };
+    this.waypoint = null; this.setPaused(false); this.updateMarker(); this.refreshRoute();
+    this.callbacks.onMission(this.mission); this.emitHud();
+    this.notify(definition.contact.toUpperCase(), definition.tagline, 'mission'); this.audio.effect('click'); return true;
+  }
+
+  updateMission(dt, previous) {
+    const m = this.mission;
+    if (!m) {
+      if (this.waypoint && sweptCheckpoint(previous, this.getPosition(), this.waypoint, 13)) {
+        this.waypoint = null; this.updateMarker(); this.refreshRoute(); this.notify('목적지 도착', districtAt(this.carPosition.x, this.carPosition.z).name, 'success');
+      }
+      return;
+    }
+    if (m.countdown > 0) { m.countdown -= dt; this.speed = 0; return; }
+    if (!m.started) { m.started = true; this.audio.effect('checkpoint'); }
+    m.remaining -= dt; m.elapsed += dt;
+    if (m.remaining <= 0) { this.failMission('시간이 끝났습니다. 다시 도전해 보세요.'); return; }
+    const checkpoint = m.checkpoints[m.stage];
+    if (checkpoint && sweptCheckpoint(previous, this.getPosition(), { x: checkpoint[0], z: checkpoint[1] }, 15)) {
+      m.stage++; this.audio.effect('checkpoint');
+      if (m.id === 'getaway') {
+        if (m.stage === 1) { this.setWanted(2); this.notify('가방 확보', '분류소로 이동하세요. 경찰이 접근합니다.', 'mission'); }
+        if (m.stage === 2) {
+          this.notify('배달 완료', '마지막으로 경찰을 따돌리세요.', 'mission');
+          if (!this.wanted) { this.completeMission(); return; }
+        }
+      } else if (m.stage >= m.checkpoints.length) { this.completeMission(); return; }
+      else this.notify(m.id === 'circuit' ? '체크포인트' : '상자 수령', m.id === 'circuit' ? `${m.stage} / ${m.checkpoints.length} · 계속 달리세요` : '스핀들 부두로 가져가세요. 경로를 표시했습니다.', 'mission');
+      this.updateMarker(); this.refreshRoute(); this.emitHud();
+    }
+  }
+
+  completeMission() {
+    const m = this.mission; if (!m) return;
+    const bonus = Math.floor(m.remaining / 10) * 75;
+    const reward = m.reward + bonus;
+    this.save.cash += reward;
+    if (!this.save.completed.includes(m.id)) this.save.completed.push(m.id);
+    const previous = Number(this.save.bestTimes[m.id]) || Infinity;
+    this.save.bestTimes[m.id] = Math.min(previous, m.elapsed);
+    this.mission = null; this.setWanted(0); this.updateMarker(); this.refreshRoute(); this.syncSave();
+    this.audio.effect('success');
+    this.callbacks.onResult({ success: true, name: m.name, reward, baseReward: m.reward, bonus, time: m.elapsed, record: m.elapsed < previous, id: m.id });
+    this.emitHud();
+  }
+
+  failMission(reason = '심부름을 취소했습니다.') {
+    const m = this.mission; if (!m) return;
+    this.mission = null; this.updateMarker(); this.refreshRoute(); this.audio.effect('fail');
+    this.callbacks.onResult({ success: false, name: m.name, reason, id: m.id }); this.emitHud();
+  }
+  abandonMission() { if (!this.mission) return; this.mission = null; this.setWanted(0); this.updateMarker(); this.refreshRoute(); this.notify('심부름 취소', '벌금 없이 자유 주행으로 돌아갑니다.', 'info'); this.emitHud(); }
+
+  updateMarker() {
+    const p = this.mission?.checkpoints[this.mission.stage];
+    const target = p ? { x: p[0], z: p[1] } : this.waypoint;
+    this.marker.visible = !!target;
+    if (target) this.marker.position.set(target.x, 0, target.z);
+    this.target = target; this.emitHud();
+  }
+
+  refreshRoute() {
+    if (!this.target) { this.routeMesh.count = 0; this.routePoints = []; return; }
+    const pos = this.getPosition(); const route = roadRoute(pos, this.target); this.routePoints = [{ x: pos.x, z: pos.z }, ...route];
+    const object = new THREE.Object3D(); let count = 0;
+    for (let i = 1; i < this.routePoints.length; i++) {
+      const a = this.routePoints[i - 1], b = this.routePoints[i], length = distance(a, b);
+      for (let t = 7; t < length && count < 180; t += 11) {
+        object.position.set(lerp(a.x, b.x, t / length), .045, lerp(a.z, b.z, t / length));
+        object.rotation.set(-Math.PI / 2, 0, Math.atan2(-(b.x - a.x), -(b.z - a.z)));
+        object.scale.set(1.4, 1.4, 1.4); object.updateMatrix(); this.routeMesh.setMatrixAt(count++, object.matrix);
+      }
+    }
+    this.routeMesh.count = count; this.routeMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  setWaypoint(x, z) {
+    if (this.mission) { this.notify('심부름 진행 중', '현재 심부름을 마치거나 취소한 뒤 목적지를 정하세요.', 'info'); return false; }
+    const point = nearestRoad(x, z); this.waypoint = { x: point.x, z: point.z }; this.updateMarker(); this.refreshRoute();
+    this.notify('목적지 설정', '표시된 경로를 따라가세요.', 'info'); return true;
+  }
+  clearWaypoint() { this.waypoint = null; this.updateMarker(); this.refreshRoute(); }
+
+  toggleVehicle() {
+    if (this.mission?.countdown > 0) return;
+    if (!this.onFoot) {
+      if (Math.abs(this.speed) > 4) { this.notify('속도를 줄이세요', '차를 멈춘 뒤 내리세요.', 'info'); return; }
+      this.onFoot = true; this.speed = 0; this.sideSpeed = 0;
+      this.footPosition.copy(this.carPosition).add(new THREE.Vector3(Math.cos(this.heading) * -2.2, 0, Math.sin(this.heading) * 2.2));
+      this.resolveCollisions(this.footPosition, .4, false); this.footHeading = this.heading;
+      this.person.position.copy(this.footPosition); this.person.visible = true; this.person.rotation.y = this.heading;
+      this.notify('잠시 걸어보세요', 'WASD 이동 · SHIFT 달리기 · E 차량 탑승', 'info');
+    } else {
+      if (distance(this.footPosition, this.carPosition) > 6) { this.notify('차량이 근처에 있습니다', '차에 가까이 이동한 뒤 E를 누르세요.', 'info'); return; }
+      this.onFoot = false; this.person.visible = false; this.notify('다시 운전대를 잡았습니다', '도시를 자유롭게 누벼 보세요.', 'info');
+    }
+    this.intro = false; this.emitHud();
+  }
+
+  recover(notify = true) {
+    const point = nearestRoad(this.carPosition.x, this.carPosition.z);
+    this.carPosition.set(point.x, .03, point.z); this.heading = point.heading; this.speed = 0; this.sideSpeed = 0;
+    this.car.position.copy(this.carPosition); this.car.rotation.y = this.heading;
+    this.onFoot = false; this.person.visible = false; this.health = Math.max(this.health, 40); this.intro = false;
+    this.cameraHeading = this.heading; this.refreshRoute();
+    if (notify) this.notify('도로로 복귀', '가장 가까운 거리로 차량을 복구했습니다.', 'info'); this.emitHud();
+  }
+  wreck() {
+    if (this.mission) this.failMission('차량이 크게 파손되었습니다. 수리한 뒤 다시 시도하세요.');
+    this.setWanted(0); this.health = 60; this.save.cash = Math.max(0, this.save.cash - 500); this.syncSave();
+    this.recover(false); this.notify('차량 복구', '복구 비용 500원 · 다시 출발할 수 있습니다', 'error');
+  }
+  repair() {
+    if (this.health >= 99) { this.notify('최상의 상태', '차량이 이미 완벽한 상태입니다.', 'info'); return true; }
+    if (this.save.cash < 500) { this.notify('보유 금액 부족', '전체 수리 비용은 500원입니다.', 'error'); return false; }
+    this.save.cash -= 500; this.health = 100; this.nitro = 100; this.syncSave(); this.notify('새 차처럼', '전체 수리와 니트로 충전 · 500원', 'success'); this.emitHud(); return true;
+  }
+  setPaint(color) { this.save.paint = color; this.bodyMaterial?.color.set(color); this.renderDirty = true; this.syncSave(); this.audio.effect('click'); }
+  setVehicle(id, notify = true) {
+    const vehicle = VEHICLES.find(v => v.id === id); if (!vehicle) return false;
+    if (!this.save.owned.includes(id)) {
+      if (this.save.cash < vehicle.price) { this.notify('보유 금액 부족', '심부름을 완료해 이 차량을 구매할 금액을 모으세요.', 'error'); return false; }
+      this.save.cash -= vehicle.price; this.save.owned.push(id);
+    }
+    this.save.vehicle = id;
+    if (this.carModel) {
+      this.carModel.scale.x = this.carModel.scale.y * (id === 'longhaul' ? 1.11 : id === 'switchback' ? .96 : 1);
+      this.carModel.scale.z = this.carModel.scale.y * (id === 'longhaul' ? 1.08 : 1);
+    }
+    if (notify) { this.save.paint = vehicle.color; this.bodyMaterial?.color.set(vehicle.color); this.syncSave(); this.notify('차량 열쇠를 받았습니다', `${vehicle.maker} ${vehicle.name} · 이제 운전할 수 있습니다`, 'success'); }
+    return true;
+  }
+  upgradeVehicle() {
+    if (this.save.upgrade >= 3) return false;
+    const price = (this.save.upgrade + 1) * 4000;
+    if (this.save.cash < price) { this.notify('보유 금액 부족', '업그레이드 비용이 부족합니다. 심부름으로 더 모으세요.', 'error'); return false; }
+    this.save.cash -= price; this.save.upgrade++; this.syncSave(); this.audio.effect('success');
+    this.notify('성능 업그레이드 완료', `${this.save.upgrade}단계 · 더 강한 힘, 더 많은 가능성`, 'success'); return true;
+  }
+
+  setSettings(settings, save = true) {
+    const clean = {
+      volume: clamp(Number(settings.volume) || 0, 0, 1), music: clamp(Number(settings.music) || 0, 0, 1),
+      sensitivity: clamp(Number(settings.sensitivity) || 1, .6, 1.6),
+      time: ['golden', 'day', 'night'].includes(settings.time) ? settings.time : 'golden',
+      quality: ['performance', 'balanced', 'ultra'].includes(settings.quality) ? settings.quality : 'balanced',
+      reducedMotion: Boolean(settings.reducedMotion),
+    };
+    this.save.settings = clean; this.audio.setSettings(clean);
+    const quality = clean.quality;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality === 'performance' ? 1 : quality === 'ultra' ? 2 : 1.5));
+    this.renderer.shadowMap.enabled = quality !== 'performance'; this.resize();
+    const night = clean.time === 'night', day = clean.time === 'day';
+    this.hemi.intensity = night ? .62 : day ? 1.9 : 1.55;
+    this.sun.intensity = night ? .4 : day ? 2.8 : 2.7;
+    this.sun.color.set(night ? '#a7bcd5' : day ? '#fff3d7' : '#ffe0ae');
+    this.scene.fog.color.set(night ? '#293b43' : day ? '#b4cace' : '#ddd7cb');
+    this.world.sky.material.uniforms.top.value.set(night ? '#112635' : day ? '#79a8be' : '#7aa4b9');
+    this.world.sky.material.uniforms.bottom.value.set(night ? '#58646b' : day ? '#d7e2de' : '#e5d7c1');
+    this.world.sky.material.uniforms.night.value = night ? 1 : 0;
+    this.headlight.intensity = night ? 50 : 0;
+    this.scene.environmentIntensity = night ? .3 : .6;
+    this.renderer.toneMappingExposure = night ? 1.2 : .98;
+    this.renderDirty = true;
+    if (save) this.syncSave();
+  }
+
+  cycleCamera() { this.cameraMode = (this.cameraMode + 1) % 3; this.intro = false; this.notify('카메라', ['추적 카메라', '근접 추적', '영화 같은 넓은 시야'][this.cameraMode], 'info'); this.emitHud(); }
+  nextRadio() { const station = this.audio.nextStation(); this.callbacks.onRadio(station); this.audio.effect('click'); }
+  getPosition() { return this.onFoot ? this.footPosition : this.carPosition; }
+
+  updateCamera(dt) {
+    const p = this.getPosition();
+    const diff = ((this.heading - this.cameraHeading + Math.PI * 3) % TWO_PI) - Math.PI;
+    this.cameraHeading = ((this.cameraHeading + diff * (1 - Math.exp(-dt * 4.5)) + Math.PI * 3) % TWO_PI) - Math.PI;
+    const h = this.cameraHeading;
+    const baseDistance = this.onFoot ? 5.9 : [9.6, 6.3, 15][this.cameraMode];
+    const height = this.onFoot ? 3.1 : [4.1, 2.7, 6.8][this.cameraMode];
+    const distanceBack = baseDistance + Math.abs(this.speed) * .037;
+    const portrait = this.camera.aspect < .85;
+    if (this.intro) {
+      CAMERA_TARGET.set(p.x + (portrait ? 4.4 : 3.8), portrait ? 4.7 : 3.8, p.z + (portrait ? 13 : 9.5));
+      LOOK_TARGET.set(p.x - (portrait ? 3.2 : 3.8), portrait ? -3.2 : .7, p.z - (portrait ? 10 : 8));
+    } else {
+      const side = this.onFoot ? .65 : 1.55;
+      const followDistance = distanceBack + (portrait ? 2.5 : 0);
+      CAMERA_TARGET.set(p.x + Math.sin(h) * followDistance + Math.cos(h) * side, p.y + height + (portrait ? 1 : 0), p.z + Math.cos(h) * followDistance - Math.sin(h) * side);
+      LOOK_TARGET.set(p.x - Math.sin(h) * 12, p.y + (portrait ? -1.6 : 1.65), p.z - Math.cos(h) * 12);
+    }
+    this.camera.position.lerp(CAMERA_TARGET, 1 - Math.exp(-dt * 5));
+    if (!this.look) this.look = LOOK_TARGET.clone(); this.look.lerp(LOOK_TARGET, 1 - Math.exp(-dt * 7));
+    if (this.shake > 0 && !this.save.settings.reducedMotion) {
+      this.camera.position.x += (this.random() - .5) * this.shake; this.camera.position.y += (this.random() - .5) * this.shake;
+      this.shake *= Math.exp(-dt * 7);
+    }
+    this.camera.lookAt(this.look);
+    const fov = this.onFoot ? 54 : this.boosting && !this.save.settings.reducedMotion ? 63 : 53 + Math.abs(this.speed) * .07;
+    this.camera.fov = lerp(this.camera.fov, fov, dt * 2); this.camera.updateProjectionMatrix();
+    this.sun.position.set(p.x - 100, 140, p.z + 90); this.sun.target.position.copy(p);
+    this.world.sky.position.copy(this.camera.position);
+  }
+
+  addTireMarks() {
+    const object = new THREE.Object3D();
+    for (const side of [-1, 1]) {
+      object.position.set(this.carPosition.x + Math.cos(this.heading) * side * .82 + Math.sin(this.heading) * 1.3, .024, this.carPosition.z - Math.sin(this.heading) * side * .82 + Math.cos(this.heading) * 1.3);
+      object.rotation.set(-Math.PI / 2, 0, -this.heading); object.updateMatrix();
+      this.tireMarks.setMatrixAt(this.tireIndex % 280, object.matrix); this.tireIndex++;
+    }
+    this.tireMarks.count = Math.min(this.tireIndex, 280); this.tireMarks.instanceMatrix.needsUpdate = true;
+  }
+
+  updateEffects(dt) {
+    for (const p of this.sparkPool) if (p.life > 0) {
+      p.life -= dt; p.velocity.y -= 9.8 * dt; p.mesh.position.addScaledVector(p.velocity, dt); p.mesh.visible = p.life > 0;
+    }
+  }
+
+  notify(title, message, type = 'info') {
+    this.callbacks.onNotify({ id: performance.now(), title, message, type });
+  }
+  persist() { this.save.distance = this.totalDistance; return writeSave(this.save); }
+  syncSave() { this.persist(); this.callbacks.onSave({ ...this.save, owned: [...this.save.owned], completed: [...this.save.completed], settings: { ...this.save.settings } }); }
+
+  emitHud() {
+    const pos = this.getPosition(); const district = districtAt(pos.x, pos.z); const m = this.mission;
+    this.callbacks.onHud({
+      speed: Math.round(Math.abs(this.speed) * 3.6), gear: this.speed < -.7 ? 'R' : Math.abs(this.speed) < .7 ? 'N' : String(Math.min(6, Math.floor(Math.abs(this.speed) / 10) + 1)),
+      health: this.health, nitro: this.nitro, wanted: this.wanted, escaping: this.escapeTimer > .5, escapeProgress: Math.min(1, this.escapeTimer / 13), bustedProgress: this.bustedTimer / 8,
+      distance: this.totalDistance, district, position: { x: pos.x, z: pos.z }, heading: this.onFoot ? this.footHeading : this.heading,
+      targetDistance: this.target ? Math.round(distance(pos, this.target)) : 0, target: this.target, route: this.routePoints,
+      onFoot: this.onFoot, nearCar: this.onFoot && distance(this.footPosition, this.carPosition) < 6,
+      carPosition: { x: this.carPosition.x, z: this.carPosition.z }, boosting: this.boosting, moving: !this.intro,
+      mission: m ? { id: m.id, name: m.name, stage: m.stage, total: m.checkpoints.length, remaining: m.remaining, countdown: m.countdown, objective: m.id === 'circuit' ? `체크포인트 ${Math.min(m.stage + 1, m.checkpoints.length)} / ${m.checkpoints.length}` : m.objectives[m.stage] || m.objectives.at(-1), reward: m.reward } : null,
+      police: this.police.map(p => ({ x: p.mesh.position.x, z: p.mesh.position.z })),
+    });
+  }
+
+  dispose() {
+    this.disposed = true; this.ready = false; cancelAnimationFrame(this.frame); clearTimeout(this.assetFallbackTimer); this.persist(); this.audio.dispose();
+    window.removeEventListener('keydown', this.handleKeyDown); window.removeEventListener('keyup', this.handleKeyUp); window.removeEventListener('blur', this.handleBlur);
+    document.removeEventListener('visibilitychange', this.handleVisibility); this.container.removeEventListener('pointerdown', this.handlePointer);
+    this.resizeObserver?.disconnect();
+    if (this.scene) disposeScene(this.scene); this.environment?.dispose(); this.shadowTexture?.dispose();
+    this.renderer?.dispose(); this.renderer?.domElement.remove();
+    if (import.meta.env.DEV && window.__CITY_STORIES__ === this) delete window.__CITY_STORIES__;
+  }
+}
