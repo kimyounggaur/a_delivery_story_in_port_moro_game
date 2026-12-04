@@ -6,7 +6,7 @@
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0",
-    "test": "node --test src/game/rules.test.js"
+    "test": "node --test src/game/*.test.js"
   },
   "keywords": [],
   "license": "ISC",

@@ -1,7 +1,9 @@
 import { createCourierVehicle } from './courierVehicle.js';
+import { loadRemasterVehicle } from './vehicleAssets.js';
 import * as THREE from 'three';
 import { createWorld, createTrafficCar, createPerson, disposeScene } from './world.js';
 import { GameAudio } from './audio.js';
+import { MissionVisuals, missionMarkerKind, MARKER_COLORS } from './missionVisuals.js';
 import { MISSIONS, SPAWN, VEHICLES, WORLD, districtAt, writeSave } from './data.js';
 import { clamp, lerp, distance, seededRandom, circleBoxCollision, sweptCheckpoint, roadRoute, nearestRoad } from './rules.js';
 
@@ -59,7 +61,7 @@ export default class GameEngine {
       if (this.disposed) return;
       if (document.fonts) await document.fonts.load('600 61px "Moro Sans"', '트램라인 포트 모로');
       if (this.disposed) return;
-      this.world = createWorld(this.scene);
+      this.world = createWorld(this.scene, () => { if (!this.disposed) this.renderDirty = true; });
       this.callbacks.onLoad(46, '트램라인 대로를 여는 중입니다');
       this.createPlayer(); this.createTraffic(); this.createPedestrians(); this.createMarkers(); this.createEffects();
       this.callbacks.onLoad(64, '차량이 기다리고 있습니다');
@@ -107,11 +109,52 @@ export default class GameEngine {
     this.headlight.position.set(0, .7, -2); this.headlight.target.position.set(0, .1, -35); this.car.add(this.headlight, this.headlight.target);
   }
 
-  async loadCar() {
-    const { model, bodyMaterial, wheels } = createCourierVehicle(this.save.paint);
-    this.carModel = model; this.bodyMaterial = bodyMaterial; this.wheels = wheels;
-    this.car.remove(this.fallbackCar); disposeScene(this.fallbackCar);
-    this.car.add(model); this.setVehicle(this.save.vehicle, false); this.renderDirty = true;
+  installCarModel(visual) {
+    const oldModel = this.carModel || this.fallbackCar;
+    const oldRotation = this.carModel?.rotation.clone();
+    if (oldModel) {
+      this.car.remove(oldModel);
+      disposeScene(oldModel);
+    }
+    this.fallbackCar = null;
+    this.carModel = visual.model;
+    this.bodyMaterial = visual.bodyMaterial;
+    this.wheels = visual.wheels;
+    this.wheelRadius = visual.wheelRadius || .34;
+    this.tailMaterial = visual.tailMaterial;
+    this.headlampMaterial = visual.headlampMaterial;
+    this.bodyMaterial.color.set(this.save.paint);
+    if (oldRotation) this.carModel.rotation.copy(oldRotation);
+    for (const light of this.brakeLights) light.visible = !this.tailMaterial;
+    this.headlight.position.copy(visual.headlightPosition || new THREE.Vector3(0, .7, -2));
+    if (visual.size) {
+      this.contactShadow.scale.set((visual.size.x + 2.4) / 4.8, (visual.size.z + 3.1) / 7.8, 1);
+    }
+    if (this.headlampMaterial) this.headlampMaterial.emissiveIntensity = this.save.settings.time === 'night' ? 4 : 1;
+    this.car.add(this.carModel);
+    this.renderDirty = true;
+  }
+
+  async loadCar(id = this.save.vehicle) {
+    const request = this.vehicleLoadRequest = (this.vehicleLoadRequest || 0) + 1;
+    // Keep a fully usable, painted procedural car while its road model loads.
+    const fallback = createCourierVehicle(this.save.paint);
+    fallback.model.scale.x = id === 'longhaul' ? 1.11 : id === 'switchback' ? .96 : 1;
+    fallback.model.scale.z = id === 'longhaul' ? 1.08 : 1;
+    for (const wheel of fallback.wheels) wheel.rotation.order = 'YXZ';
+    this.installCarModel(fallback);
+    try {
+      const visual = await loadRemasterVehicle(id);
+      if (this.disposed || request !== this.vehicleLoadRequest) {
+        disposeScene(visual.model);
+        return;
+      }
+      this.installCarModel(visual);
+    } catch (error) {
+      if (!this.disposed && request === this.vehicleLoadRequest) {
+        console.warn('주행용 차량 모델을 불러올 수 없습니다.', id, error);
+      }
+    }
   }
 
   createTraffic() {
@@ -150,6 +193,7 @@ export default class GameEngine {
 
   createMarkers() {
     this.marker = new THREE.Group(); this.scene.add(this.marker); this.marker.visible = false;
+    this.missionVisuals = new MissionVisuals(this.scene, () => { this.renderDirty = true; });
     const ring = new THREE.Mesh(new THREE.TorusGeometry(7, .12, 8, 64), new THREE.MeshBasicMaterial({ color: '#ed9278', transparent: true, opacity: .85 }));
     ring.rotation.x = Math.PI / 2; ring.position.y = .22; this.marker.add(ring);
     this.markerRing = ring;
@@ -158,7 +202,7 @@ export default class GameEngine {
       vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
       fragmentShader: 'uniform vec3 tint;varying vec2 vUv;void main(){gl_FragColor=vec4(tint,pow(1.-vUv.y,3.)*.15);}',
     }));
-    beam.position.y = 7.5; this.marker.add(beam);
+    beam.position.y = 7.5; this.marker.add(beam); this.markerBeam = beam;
     this.markerArrow = new THREE.Mesh(new THREE.ConeGeometry(1, 1.6, 4), new THREE.MeshBasicMaterial({ color: '#f2aa7f' }));
     this.markerArrow.rotation.z = Math.PI; this.markerArrow.position.y = 5; this.marker.add(this.markerArrow);
     const routeMat = new THREE.MeshBasicMaterial({ color: '#dbea7c', transparent: true, opacity: .66, depthWrite: false });
@@ -310,8 +354,13 @@ export default class GameEngine {
       this.carModel.rotation.z = lerp(this.carModel.rotation.z, -this.steer * Math.abs(this.speed) * .0007, .08);
       this.carModel.rotation.x = lerp(this.carModel.rotation.x, brake && this.speed > 5 ? -.014 : throttle ? .006 : 0, .08);
     }
-    for (const wheel of this.wheels || []) wheel.rotation.x -= this.speed * dt / .34;
-    for (const light of this.brakeLights) light.material.opacity = brake || handbrake ? 1 : .55;
+    for (const wheel of this.wheels || []) {
+      wheel.rotation.x = (wheel.rotation.x - this.speed * dt / this.wheelRadius) % TWO_PI;
+      if (wheel.position.z < 0) wheel.rotation.y = this.steer * .34;
+    }
+    const braking = brake || handbrake;
+    if (this.tailMaterial) this.tailMaterial.emissiveIntensity = braking ? 8 : 1.5;
+    for (const light of this.brakeLights) light.material.opacity = braking ? 1 : .55;
     this.nitro = clamp(this.nitro + (this.boosting ? -24 : 8.5) * dt, 0, 100);
     if (handbrake && Math.abs(this.speed) > 12) this.addTireMarks();
     if (Math.abs(this.speed) > 51 && this.wanted === 0) this.heat += dt * 2;
@@ -528,7 +577,13 @@ export default class GameEngine {
     const target = p ? { x: p[0], z: p[1] } : this.waypoint;
     this.marker.visible = !!target;
     if (target) this.marker.position.set(target.x, 0, target.z);
+    const color = MARKER_COLORS[missionMarkerKind(this.mission) || 'waypoint'];
+    this.markerRing.material.color.set(color);
+    this.markerBeam.material.uniforms.tint.value.set(color);
+    this.markerArrow.material.color.set(color);
+    this.missionVisuals.update(target, this.mission);
     this.target = target; this.emitHud();
+    this.renderDirty = true;
   }
 
   refreshRoute() {
@@ -594,12 +649,11 @@ export default class GameEngine {
       if (this.save.cash < vehicle.price) { this.notify('보유 금액 부족', '심부름을 완료해 이 차량을 구매할 금액을 모으세요.', 'error'); return false; }
       this.save.cash -= vehicle.price; this.save.owned.push(id);
     }
+    const changed = this.save.vehicle !== id;
     this.save.vehicle = id;
-    if (this.carModel) {
-      this.carModel.scale.x = this.carModel.scale.y * (id === 'longhaul' ? 1.11 : id === 'switchback' ? .96 : 1);
-      this.carModel.scale.z = this.carModel.scale.y * (id === 'longhaul' ? 1.08 : 1);
-    }
     if (notify) { this.save.paint = vehicle.color; this.bodyMaterial?.color.set(vehicle.color); this.syncSave(); this.notify('차량 열쇠를 받았습니다', `${vehicle.maker} ${vehicle.name} · 이제 운전할 수 있습니다`, 'success'); }
+    if (changed) void this.loadCar(id);
+    this.renderDirty = true;
     return true;
   }
   upgradeVehicle() {
@@ -631,6 +685,7 @@ export default class GameEngine {
     this.world.sky.material.uniforms.bottom.value.set(night ? '#58646b' : day ? '#d7e2de' : '#e5d7c1');
     this.world.sky.material.uniforms.night.value = night ? 1 : 0;
     this.headlight.intensity = night ? 50 : 0;
+    if (this.headlampMaterial) this.headlampMaterial.emissiveIntensity = night ? 4 : 1;
     this.scene.environmentIntensity = night ? .3 : .6;
     this.renderer.toneMappingExposure = night ? 1.2 : .98;
     this.renderDirty = true;
@@ -710,9 +765,11 @@ export default class GameEngine {
 
   dispose() {
     this.disposed = true; this.ready = false; cancelAnimationFrame(this.frame); clearTimeout(this.assetFallbackTimer); this.persist(); this.audio.dispose();
+    this.missionVisuals?.dispose();
     window.removeEventListener('keydown', this.handleKeyDown); window.removeEventListener('keyup', this.handleKeyUp); window.removeEventListener('blur', this.handleBlur);
     document.removeEventListener('visibilitychange', this.handleVisibility); this.container.removeEventListener('pointerdown', this.handlePointer);
     this.resizeObserver?.disconnect();
+    this.world?.disposeRemaster?.();
     if (this.scene) disposeScene(this.scene); this.environment?.dispose(); this.shadowTexture?.dispose();
     this.renderer?.dispose(); this.renderer?.domElement.remove();
     if (import.meta.env.DEV && window.__CITY_STORIES__ === this) delete window.__CITY_STORIES__;

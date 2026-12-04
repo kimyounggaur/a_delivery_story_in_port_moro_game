@@ -4,6 +4,7 @@ import GameEngine from './game/Engine.js';
 import { readSave, VEHICLES, money, clockTime } from './game/data.js';
 import Minimap from './components/Minimap.jsx';
 import { GaragePanel, HelpPanel, MapPanel, MissionsPanel, PausePanel, ResultPanel, SettingsPanel } from './components/Panels.jsx';
+import { MissionStageIcon } from './components/MissionArt.jsx';
 
 const INITIAL_HUD = {
   speed: 0, gear: 'N', health: 100, nitro: 100, wanted: 0, escaping: false, escapeProgress: 0, bustedProgress: 0, distance: 0,
@@ -97,7 +98,7 @@ export default function App() {
       <div className={`wanted-display ${hud.wanted ? 'wanted-active' : ''}`}><div className="stars">{Array.from({ length: 5 }, (_, i) => <Star key={i} size={21} weight={i < hud.wanted ? 'fill' : 'regular'} className={i < hud.wanted ? 'active' : ''} />)}</div><span>{hud.wanted ? hud.escaping ? '당신을 찾고 있습니다' : '경찰이 추적 중입니다' : '경찰의 주시를 벗어났습니다'}</span>{hud.wanted > 0 && <div className="escape-track"><i style={{ width: `${hud.escapeProgress * 100}%` }} /></div>}{hud.bustedProgress > .1 && <div className="busted-warning">체포까지 {Math.ceil(hud.bustedProgress * 100)}% · 움직이세요!</div>}</div>
 
 
-      {hud.mission && <div className="active-mission-hud"><div><FlagCheckered size={17} /><span>{hud.mission.id === 'circuit' ? '체크포인트 경주' : '현재 목표'}</span><strong className={hud.mission.remaining < 30 ? 'time-critical' : ''}>{clockTime(hud.mission.remaining)}</strong></div><p>{hud.mission.objective}</p><div className="mission-progress-track">{Array.from({ length: hud.mission.total }, (_, i) => <i key={i} className={i < hud.mission.stage ? 'complete' : i === hud.mission.stage ? 'current' : ''} />)}</div>{hud.targetDistance > 0 && <span className="mission-distance"><MapPin size={12} /> {hud.targetDistance} m 앞</span>}</div>}
+      {hud.mission && <div className="active-mission-hud"><div><MissionStageIcon mission={hud.mission} /><span>{hud.mission.id === 'circuit' ? '체크포인트 경주' : '현재 목표'}</span><strong className={hud.mission.remaining < 30 ? 'time-critical' : ''}>{clockTime(hud.mission.remaining)}</strong></div><p>{hud.mission.objective}</p><div className="mission-progress-track">{Array.from({ length: hud.mission.total }, (_, i) => <i key={i} className={i < hud.mission.stage ? 'complete' : i === hud.mission.stage ? 'current' : ''} />)}</div>{hud.targetDistance > 0 && <span className="mission-distance"><MapPin size={12} /> {hud.targetDistance} m 앞</span>}</div>}
 
       {hud.mission?.countdown > 0 && <div className="countdown-overlay"><span>준비하세요</span><strong>{Math.ceil(hud.mission.countdown)}</strong><p>{hud.mission.name}</p></div>}
 

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ArrowRight, X, FlagCheckered, Briefcase, Package, Check, Lock, MapPin, CaretRight, CarProfile, Wrench, SpeakerHigh, MusicNotes, Sun, Moon, GameController, SteeringWheel, Compass, Gauge, Sparkle, Clock, CheckCircle, ArrowCounterClockwise, Minus, Plus, Crosshair, Keyboard, Diamond, Trophy, Buildings, PaintBrush, ShieldCheck, Path, WarningCircle } from '@phosphor-icons/react';
 import { MISSIONS, VEHICLES, PAINTS, money, clockTime } from '../game/data.js';
 import { drawMap } from './Minimap.jsx';
+import { MissionArt, MissionMarkerGuide, ParcelIcon } from './MissionArt.jsx';
 
 const ICONS = { bag: Briefcase, flag: FlagCheckered, package: Package };
 const Key = ({ children }) => <kbd>{children}</kbd>;
@@ -36,16 +37,15 @@ export function MissionsPanel({ save, hud, onStart, onCancel, onClose }) {
   const [filter, setFilter] = useState('all');
   const [selected, setSelected] = useState('getaway');
   const mission = MISSIONS.find(m => m.id === selected);
-  const Icon = ICONS[mission.icon];
   const list = MISSIONS.filter(m => filter === 'all' || m.category === filter);
   return <PanelFrame eyebrow="이름을 알려 보세요" title="다음 이야기를 찾아보세요" subtitle="기회의 도시, 흥미로운 사람들." onClose={onClose} className="missions-panel">
     <div className="panel-tabs" role="tablist" aria-label="심부름 분류">{[['all', '전체'], ['story', '이야기'], ['racing', '경주'], ['delivery', '배달']].map(([id, label]) => <button role="tab" aria-selected={filter === id} key={id} className={filter === id ? 'selected' : ''} onClick={() => { setFilter(id); const first = MISSIONS.find(m => id === 'all' || m.category === id); if (first) setSelected(first.id); }}>{label}{id === 'all' && <span>03</span>}</button>)}</div>
     <div className="mission-browser">
       <div className="mission-list">{list.map((m, i) => { const MissionIcon = ICONS[m.icon]; return <button key={m.id} className={`mission-option ${selected === m.id ? 'active' : ''}`} onClick={() => setSelected(m.id)}>
-        <span className="mission-num">0{MISSIONS.indexOf(m) + 1}</span><div className="mission-option-icon"><MissionIcon size={23} weight="light" /></div><div><span className="eyebrow">{m.type}</span><h3>{m.name}</h3><p>{m.location}</p></div><span className="mission-option-end">{save.completed.includes(m.id) ? <CheckCircle size={18} weight="fill" /> : <ArrowUpRight size={19} />}</span>
+        <span className="mission-num">0{MISSIONS.indexOf(m) + 1}</span><div className="mission-option-icon">{m.id === 'delivery' ? <ParcelIcon /> : <MissionIcon size={23} weight="light" />}</div><div><span className="eyebrow">{m.type}</span><h3>{m.name}</h3><p>{m.location}</p></div><span className="mission-option-end">{save.completed.includes(m.id) ? <CheckCircle size={18} weight="fill" /> : <ArrowUpRight size={19} />}</span>
       </button>; })}<div className="jobs-note"><ShieldCheck size={18} /><p>매 심부름 전에 차량을 수리합니다.<br />언제나 최상의 상태로 출발하세요.</p></div></div>
       <div className={`mission-detail detail-${mission.id}`}>
-        <div className="mission-art"><div className="art-grid" /><div className="art-route" /><div className="art-city">{Array.from({ length: 13 }, (_, i) => <i key={i} style={{ '--height': `${[41, 74, 57, 91, 62, 130, 107, 72, 146, 96, 67, 103, 54][i]}px`, '--i': i }} />)}</div><Icon className="art-symbol" size={77} weight="thin" /><span className="art-serial">트램 / {mission.id === 'getaway' ? '001' : mission.id === 'circuit' ? '002' : '003'}</span><span className="art-label">{mission.difficulty}</span></div>
+        <MissionArt mission={mission} />
         <div className="mission-detail-content"><p className="eyebrow">{mission.contact} <span> / </span> {mission.type}</p><h3>{mission.name}</h3><p className="detail-copy">{mission.description}</p>
           <div className="mission-rewards"><div><span>보상</span><strong>{money(mission.reward)}<small> + 시간 보너스</small></strong></div><div><span>제한 시간</span><strong>{clockTime(mission.time)}</strong></div></div>
           {save.bestTimes[mission.id] && <div className="personal-best"><Trophy size={15} /> 개인 최고 기록 <strong>{clockTime(save.bestTimes[mission.id])}</strong></div>}
@@ -64,7 +64,7 @@ export function GaragePanel({ save, hud, engine, onClose }) {
   return <PanelFrame eyebrow="케스트럴 배달 공작소" title="나만의 차로 꾸미기" subtitle="좋은 취향, 조금 아쉬운 속도 제한." onClose={onClose} className="garage-panel" actions={<span className="balance-pill">{money(save.cash)}</span>}>
     <div className="garage-layout">
       <div className="garage-showcase"><div className="garage-vehicle-heading"><span className="eyebrow">{vehicle.maker} <span>/</span> {vehicle.type}</span><h3>{vehicle.name}</h3><span className="garage-class">{active ? '현재 운행 중' : owned ? '보유 차량' : '구매 가능'}</span></div>
-        <div className="garage-art"><span className="garage-art-text">{vehicle.maker}</span><CourierPreview color={active ? save.paint : vehicle.color} /><div className="garage-floor" /></div>
+        <div className="garage-art"><span className="garage-art-text">{vehicle.maker}</span><CourierPreview vehicleId={vehicle.id} color={active ? save.paint : vehicle.color} /><div className="garage-floor" /></div>
         <p className="garage-description">{vehicle.description}</p>
         <div className="vehicle-selector">{VEHICLES.map(v => <button key={v.id} className={selected === v.id ? 'selected' : ''} onClick={() => setSelected(v.id)}><CarProfile size={22} weight="light" /><span>{v.name}</span>{save.owned.includes(v.id) ? <Check size={13} /> : <Lock size={12} />}</button>)}</div>
       </div>
@@ -123,6 +123,7 @@ export function HelpPanel({ onClose }) {
   return <PanelFrame eyebrow="간단한 길 안내" title="거리를 내 것처럼" subtitle="길을 찾는 데 필요한 모든 것." onClose={onClose} className="help-panel">
     <div className="controls-grid"><div><h3><SteeringWheel size={20} /> 운전대를 잡고</h3>{[['W / ↑', '가속'], ['S / ↓', '제동 / 후진'], ['A D / ← →', '조향'], ['SPACE', '사이드브레이크와 드리프트'], ['SHIFT', '니트로 부스트'], ['C', '카메라 변경'], ['H', '경적'], ['R', '차량 복구']].map(([key, text]) => <div className="control-row" key={key}><span>{text}</span><Key>{key}</Key></div>)}</div><div><h3><Compass size={20} /> 도로 너머</h3>{[['E', '차량 타기 / 내리기'], ['W A S D', '도시 걷기'], ['SHIFT', '달리기'], ['M', '도시 지도와 목적지'], ['J / ENTER', '심부름과 임무'], ['G', '내 차고'], ['Q', '라디오 채널 변경'], ['ESC / P', '일시 정지 / 계속하기']].map(([key, text]) => <div className="control-row" key={key}><span>{text}</span><Key>{key}</Key></div>)}</div></div>
     <div className="tips-strip"><div><FlagCheckered size={22} /><p><strong>거리 경주로 시작해 보세요.</strong> 연두색 경로를 따라 모든 체크포인트를 통과하세요.</p></div><div><ShieldCheck size={22} /><p><strong>경찰을 쉽게 상대하지 마세요.</strong> 건물 뒤에서 시야를 끊고 13초 동안 숨어 있으세요.</p></div></div><div className="controller-note"><GameController size={20} /><span>컨트롤러를 연결했나요? 왼쪽 스틱 조향, RT 가속, LT 제동, A 부스트, B 드리프트.</span></div>
+    <MissionMarkerGuide />
     <div className="panel-footer"><span><span className="status-dot" /> 모바일 터치 조작 지원</span><span> 진행 상황 자동 저장</span></div>
   </PanelFrame>;
 }

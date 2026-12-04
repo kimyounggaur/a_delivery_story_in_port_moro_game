@@ -1,0 +1,112 @@
+.mission-detail .remaster-mission-art.mission-art {
+  height: 170px;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(#bdbbb5, #dedbd3);
+}
+
+.mission-detail .remaster-mission-art > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.mission-detail.detail-circuit .remaster-mission-art {
+  background: linear-gradient(#999388, #d1cbc2);
+}
+
+.mission-art.remaster-mission-art .art-label {
+  z-index: 1;
+  left: 12px;
+  bottom: 11px;
+  padding: 5px 8px;
+  border-radius: 3px;
+  background: #243647e8;
+  color: #fff6e6;
+  font-size: 11px;
+  letter-spacing: .04em;
+}
+
+.remaster-parcel-icon,
+.remaster-marker-icon {
+  display: block;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.mission-option-icon > .remaster-parcel-icon {
+  width: 85%;
+  height: 85%;
+}
+
+.active-mission-hud .remaster-marker-icon {
+  width: 24px;
+  height: 24px;
+}
+
+.remaster-marker-guide {
+  flex-shrink: 0;
+  margin: 20px 32px 0;
+  padding-top: 6px;
+}
+
+.remaster-marker-guide > h3 {
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.remaster-marker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.remaster-marker-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.remaster-marker-guide-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  color: #c18a46;
+}
+
+.remaster-marker-guide-icon > img {
+  width: 100%;
+  height: 100%;
+}
+
+.remaster-marker-step strong {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.remaster-marker-step p {
+  margin: 3px 0 0;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+@media (max-width: 768px) {
+  .mission-detail .remaster-mission-art.mission-art { height: 126px; }
+  .remaster-marker-guide { margin: 16px 20px 0; }
+  .remaster-marker-grid { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+  .remaster-marker-guide-icon { width: 32px; height: 32px; flex-basis: 32px; }
+  .active-mission-hud .remaster-marker-icon { width: 19px; height: 19px; }
+}
+
+@media (max-height: 590px) and (min-width: 600px) {
+  .mission-detail .remaster-mission-art.mission-art { height: 105px; }
+  .remaster-marker-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

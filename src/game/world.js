@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { seededRandom } from './rules.js';
 import { WORLD } from './data.js';
+import { createWorldRemaster } from './worldRemaster.js';
 
 const boxGeo = new THREE.BoxGeometry(1, 1, 1);
 const cylinderGeo = new THREE.CylinderGeometry(1, 1, 1, 9);
@@ -123,10 +124,21 @@ function palmLeafGeometry(seed = 0) {
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.computeVertexNormals(); return g;
 }
 
-export function createWorld(scene) {
+export function createWorld(scene, onRemasterChange) {
   const random = seededRandom(407);
-  const batch = new Batcher(true);
+  const mainBatch = new Batcher(true), fallbackBatches = new Map();
+  let batch = mainBatch;
   const group = new THREE.Group(); group.name = 'Port Morrow'; scene.add(group);
+  const remaster = createWorldRemaster(group, onRemasterChange);
+  // Keep the old procedural geometry in separate batches so a GLB can replace
+  // one kind of prop independently, without rebuilding the streets.
+  function fallback(path, build) {
+    if (!fallbackBatches.has(path)) fallbackBatches.set(path, new Batcher(true));
+    const previous = batch;
+    batch = fallbackBatches.get(path);
+    build();
+    batch = previous;
+  }
   const colliders = [], mapBuildings = [], lamps = [], trafficSignals = [];
 
   const asphaltTex = canvasTexture(512, 512, (ctx, w, h) => {
@@ -211,10 +223,14 @@ export function createWorld(scene) {
   const leaf = material('#486239', { side: THREE.DoubleSide, roughness: .9 });
   const leafGeo = palmLeafGeometry(13);
   function palm(x, z, h = 13) {
-    const tilt = (random() - .5) * .06;
-    batch.add(cylinderGeo, bark, x, h / 2, z, .23, h, .23, tilt, 0, tilt);
-    batch.add(leafGeo, leaf, x + tilt * h * .5, h, z, 1, 1, 1, 0, random() * 6.28);
-    batch.add(new THREE.ConeGeometry(.42, 1.4, 7), bark, x, h - .4, z);
+    const tilt = (random() - .5) * .06, yaw = random() * 6.28;
+    const path = 'street/palm';
+    fallback(path, () => {
+      batch.add(cylinderGeo, bark, x, h / 2, z, .23, h, .23, tilt, 0, tilt);
+      batch.add(leafGeo, leaf, x + tilt * h * .5, h, z, 1, 1, 1, 0, yaw);
+      batch.add(new THREE.ConeGeometry(.42, 1.4, 7), bark, x, h - .4, z);
+    });
+    remaster.add(path, { x, y: .34, z, yaw, height: h });
   }
 
   function building(x, z, w, d, h, type, signText) {
@@ -264,15 +280,28 @@ export function createWorld(scene) {
   }
 
   function streetLamp(x, z, rot = 0) {
-    batch.add(cylinderGeo, metal, x, 4.8, z, .095, 9.6, .095);
-    batch.add(cylinderGeo, metal, x, .4, z, .21, .8, .21);
+    const path = 'street/streetlamp';
     const dx = Math.cos(rot) * 2, dz = Math.sin(rot) * 2;
-    batch.box(metal, x + dx / 2, 9.5, z + dz / 2, 2.2, .11, .13, -rot);
-    batch.box(stone, x + dx, 9.45, z + dz, 1.05, .18, .45, -rot);
+    fallback(path, () => {
+      batch.add(cylinderGeo, metal, x, 4.8, z, .095, 9.6, .095);
+      batch.add(cylinderGeo, metal, x, .4, z, .21, .8, .21);
+      batch.box(metal, x + dx / 2, 9.5, z + dz / 2, 2.2, .11, .13, -rot);
+      batch.box(stone, x + dx, 9.45, z + dz, 1.05, .18, .45, -rot);
+    });
+    remaster.add(path, { x, y: .34, z, yaw: -rot, height: 8 });
     lamps.push({ x: x + dx, z: z + dz });
   }
 
   const names = ['직물과 바늘', '벽돌 주전자', '모로 회관', '골목 인쇄소', '트램라인', '스핀들 부두', '트램라인 우체국', '십전 상점', '활자 공방'];
+  // The four mission destinations retain the original city-block coordinates,
+  // opening toward the nearest route instead of scattering unrelated facades.
+  const landmarks = new Map([
+    ['300/60', { path: 'waterfront/press_loading_bay', yaw: -Math.PI / 2, name: '모로일보 인쇄공장' }],
+    ['-540/60', { path: 'waterfront/spindle_warehouse', yaw: Math.PI / 2, name: '스핀들 부두' }],
+    ['180/-60', { path: 'tram/tram_depot', yaw: -Math.PI / 2, name: '전차 차고' }],
+    ['-300/-300', { path: 'tram/mail_sorting_office', yaw: -Math.PI / 2, name: '우편 분류소' }],
+  ]);
+  const market = new Set(['60/180', '-60/180', '60/60', '-60/60']);
   for (let bx = -5; bx < 5; bx++) for (let bz = -5; bz < 5; bz++) {
     const x = bx * 120 + 60, z = bz * 120 + 60;
     batch.box(curb, x, .1, z, 85.7, .24, 85.7);
@@ -296,10 +325,40 @@ export function createWorld(scene) {
       if (Math.abs(x) === 60 && bz === 0) height = x < 0 ? 28 : 22;
       const type = downtown && height > 40 ? 2 : random() > .45 ? 0 : 1;
       const w = 46 + random() * 15, d = 42 + random() * 18;
-      building(x, z, w, d, height, type, Math.abs(bx) < 3 && Math.abs(bz) < 3 ? names[(Math.abs(bx * 3 + bz) + names.length) % names.length] : null);
-      if (height > 65) {
-        batch.box(glassFacade, x, height + 7, z, w * .63, 14, d * .66);
-        batch.box(stone, x, height + 14.5, z, w * .65, .6, d * .68);
+      const key = x + '/' + z, landmark = landmarks.get(key), marketLot = market.has(key);
+      const sign = landmark?.name ?? (Math.abs(bx) < 3 && Math.abs(bz) < 3 ? names[(Math.abs(bx * 3 + bz) + names.length) % names.length] : null);
+      const originalBuilding = () => {
+        building(x, z, w, d, height, type, sign);
+        if (height > 65) {
+          batch.box(glassFacade, x, height + 7, z, w * .63, 14, d * .66);
+          batch.box(stone, x, height + 14.5, z, w * .65, .6, d * .68);
+        }
+      };
+      if (landmark) {
+        fallback(landmark.path, originalBuilding);
+        remaster.add(landmark.path, { x, y: .34, z, yaw: landmark.yaw, fit: { width: w + 1, depth: d + 1 } });
+        // Newspaper stacks are visibly outside the loading door but inside
+        // the building's sidewalk, away from the checkpoint and travel lanes.
+        if (landmark.path.startsWith('waterfront')) {
+          const apronX = x + Math.sign(Math.sin(landmark.yaw)) * (w / 2 + 2);
+          for (let i = 0; i < 6; i++) {
+            remaster.add('cargo/press_parcel_street', {
+              x: apronX + (i % 2) * .85, y: .34 + Math.floor(i / 4) * .27, z: z + 8 + (i % 4) * 1.1,
+              yaw: landmark.yaw + (i % 3 - 1) * .12, scale: 1.6,
+            });
+          }
+        }
+      } else if (marketLot) {
+        const path = 'street/clockmarket_shop';
+        fallback(path, originalBuilding);
+        // Four occupied storefronts subdivide each existing large city lot.
+        // Their model widths fill the lot so the collision/map footprint stays aligned.
+        for (const dx of [-1, 1]) for (const dz of [-1, 1]) {
+          remaster.add(path, { x: x + dx * w / 4, y: .34, z: z + dz * d / 4,
+            yaw: dx * Math.PI / 2, fit: { width: w / 2 + .35, depth: d / 2 + .35 } });
+        }
+      } else {
+        originalBuilding();
       }
       for (const dx of [-35, 35]) {
         batch.box(stone, x + dx, .62, z + 22, 3.5, .9, 3.5);
@@ -319,17 +378,24 @@ export function createWorld(scene) {
     // Traffic light poles and overhead signals at the interior junctions.
     if (Math.abs(x) < 330 && Math.abs(z) < 330) {
       const lx = x - 39.5, lz = z - 39.5;
-      batch.add(cylinderGeo, metal, lx, 3.6, lz, .1, 7.2, .1);
-      batch.box(metal, lx - 6, 7.1, lz, 12, .14, .15);
-      batch.box(dark, lx - 11, 6.8, lz, .65, 1.8, .5);
-      for (let c = 0; c < 3; c++) {
-        batch.add(signalGeometry, signalMaterials[c], lx - 11, 7.35 - c * .54, lz + .26);
-      }
+      const path = 'street/traffic_signal';
+      fallback(path, () => {
+        batch.add(cylinderGeo, metal, lx, 3.6, lz, .1, 7.2, .1);
+        batch.box(metal, lx - 6, 7.1, lz, 12, .14, .15);
+        batch.box(dark, lx - 11, 6.8, lz, .65, 1.8, .5);
+        for (let c = 0; c < 3; c++) {
+          batch.add(signalGeometry, signalMaterials[c], lx - 11, 7.35 - c * .54, lz + .26);
+        }
+      });
+      remaster.add(path, { x: lx, y: .34, z: lz, yaw: Math.PI, stretch: [2.65, 1.16, 1.16] });
     }
   }
 
   // Coastal margin and the mountains beyond the northern city edge.
   batch.box(sand, -642, -.14, 0, 88, .12, 1800);
+  // The crane sits on the coastal apron beyond the playable western edge,
+  // preserving the existing travel limits and creating a distant port landmark.
+  remaster.add('waterfront/harbor_crane', { x: -626, y: -.02, z: -20, yaw: Math.PI / 2, scale: 2.8 });
   const oceanMat = new THREE.ShaderMaterial({
     uniforms: { time: { value: 0 }, color: { value: new THREE.Color('#6d9eaa') } },
     vertexShader: `varying vec3 vWorld; void main(){ vec4 p=modelMatrix*vec4(position,1.);vWorld=p.xyz;gl_Position=projectionMatrix*viewMatrix*p; }`,
@@ -349,6 +415,13 @@ export function createWorld(scene) {
   ridge.computeVertexNormals(); batch.add(ridge, mountainMat, 0, -2, -1040);
 
   batch.finish(group);
+  for (const [path, batches] of fallbackBatches) {
+    const fallbackGroup = new THREE.Group();
+    fallbackGroup.name = 'Original world / ' + path;
+    batches.finish(fallbackGroup);
+    group.add(fallbackGroup);
+    remaster.setFallback(path, fallbackGroup);
+  }
   signalGeometry.dispose();
   for (const sign of signCache.values()) sign.geometry.dispose();
   const sky = new THREE.Mesh(new THREE.SphereGeometry(1100, 32, 20), new THREE.ShaderMaterial({
@@ -365,7 +438,9 @@ export function createWorld(scene) {
   }));
   sky.renderOrder = -1; scene.add(sky);
   leafGeo.dispose();
-  return { group, colliders, mapBuildings, sky, ocean, lamps, trafficSignals, materials: { glassFacade, sandFacade, paleFacade } };
+  const remasterReady = remaster.load();
+  return { group, colliders, mapBuildings, sky, ocean, lamps, trafficSignals, remasterReady,
+    disposeRemaster: remaster.dispose, materials: { glassFacade, sandFacade, paleFacade } };
 }
 
 export function createTrafficCar(color = '#a9aca1', police = false) {
