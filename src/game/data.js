@@ -50,6 +50,14 @@ export const MISSIONS = [
   ...MUSIC_MISSIONS,
 ];
 
+// Only these authored missions enable the experimental driving interactions.
+export const INTERACTION_MISSIONS = Object.freeze({
+  circuit: 'race',
+  delivery: 'delivery',
+  'blues-twelve': 'music', 'blues-lines': 'music', 'blues-next': 'music',
+  'blues-f': 'music', 'blues-quick': 'music', 'blues-jazz': 'music',
+});
+
 export const DEFAULT_SAVE = {
   cash: 24850, vehicle: 'courier', paint: '#91b8cf', owned: ['courier'], upgrade: 0,
   completed: [], bestTimes: {}, distance: 0, settings: { volume: 0.45, music: 0.32, quality: 'balanced', time: 'golden', sensitivity: 1, reducedMotion: false },

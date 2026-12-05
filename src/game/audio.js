@@ -1,11 +1,17 @@
 import { clamp } from './rules.js';
 
+const DRIVING_SOUNDS = {
+  wind: { frequency: 580, resonance: .5, gain: .085 },
+  tire: { frequency: 1150, resonance: .8, gain: .105 },
+};
+
 // The soundtrack and vehicle sounds are synthesized locally after a user gesture.
 // No audio downloads, autoplay surprises, or third-party services are required.
 export class GameAudio {
   constructor(settings) {
     this.settings = settings; this.started = false; this.station = 0; this.tick = 0; this.lastBeat = 0;
     this.stations = ['항구의 주파수', '가마 라디오 88.4', '라디오 끔'];
+    this.drivingLoops = new Map(); this.drivingVoices = new Set();
   }
   start() {
     if (this.started) { if (this.context?.state === 'suspended') this.context.resume(); return; }
@@ -14,6 +20,8 @@ export class GameAudio {
       if (!AudioContext) return;
       const ctx = this.context = new AudioContext();
       this.master = ctx.createGain(); this.master.gain.value = this.settings.volume * .36; this.master.connect(ctx.destination);
+      // Only the additional driving sounds are routed through this duckable bus.
+      this.drivingBus = ctx.createGain(); this.drivingBus.gain.value = 1; this.drivingBus.connect(this.master);
       this.music = ctx.createGain(); this.music.gain.value = this.settings.music * .15; this.music.connect(ctx.destination);
       this.engine = ctx.createOscillator(); this.engine.type = 'sawtooth';
       this.engineFilter = ctx.createBiquadFilter(); this.engineFilter.type = 'lowpass'; this.engineFilter.frequency.value = 210;
@@ -31,6 +39,7 @@ export class GameAudio {
     if (this.started) {
       this.master.gain.setTargetAtTime(settings.volume * .36, this.context.currentTime, .1);
       this.music.gain.setTargetAtTime(this.station === 2 ? 0 : settings.music * .15, this.context.currentTime, .1);
+      if (settings.volume <= 0) this.stopDrivingEffects();
     }
   }
   nextStation() {
@@ -42,7 +51,94 @@ export class GameAudio {
     const o = c.createOscillator(), g = c.createGain(); o.type = type; o.frequency.value = frequency;
     g.gain.setValueAtTime(0, now); g.gain.linearRampToValueAtTime(gain, now + .01); g.gain.exponentialRampToValueAtTime(.001, now + duration);
     o.connect(g); g.connect(bus); o.start(now); o.stop(now + duration + .03);
-    o.onended = () => { o.disconnect(); g.disconnect(); };
+    if (bus === this.drivingBus) this.trackDrivingVoice(o, [g]);
+    else o.onended = () => { o.disconnect(); g.disconnect(); };
+  }
+  trackDrivingVoice(source, nodes) {
+    const voice = { source, nodes };
+    this.drivingVoices.add(voice);
+    source.onended = () => {
+      this.drivingVoices.delete(voice);
+      source.disconnect();
+      nodes.forEach(node => node.disconnect());
+    };
+  }
+  drivingNoise(kind, loop) {
+    const context = this.context, sound = DRIVING_SOUNDS[kind];
+    if (!this.noiseBuffer) {
+      this.noiseBuffer = context.createBuffer(1, context.sampleRate, context.sampleRate);
+      const samples = this.noiseBuffer.getChannelData(0);
+      for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+    }
+    const source = context.createBufferSource(), filter = context.createBiquadFilter(), gain = context.createGain();
+    source.buffer = this.noiseBuffer; source.loop = loop;
+    filter.type = 'bandpass'; filter.frequency.value = sound.frequency; filter.Q.value = sound.resonance;
+    gain.gain.value = 0;
+    source.connect(filter); filter.connect(gain); gain.connect(this.drivingBus);
+    this.trackDrivingVoice(source, [filter, gain]);
+    return { source, gain, amount: 0 };
+  }
+  updateDrivingEffects({ wind = 0, tire = 0 } = {}) {
+    if (!this.started || this.settings.volume <= 0) return;
+    const now = this.context.currentTime;
+    for (const [kind, level] of Object.entries({ wind, tire })) {
+      const amount = clamp(Number(level) || 0, 0, 1);
+      let loop = this.drivingLoops.get(kind);
+      if (!loop && amount > 0) {
+        loop = this.drivingNoise(kind, true);
+        loop.source.start(now);
+        this.drivingLoops.set(kind, loop);
+      }
+      if (!loop || loop.amount === amount) continue;
+      loop.amount = amount;
+      loop.gain.gain.setTargetAtTime(amount * DRIVING_SOUNDS[kind].gain, now, .05);
+    }
+  }
+  drivingEffect(type) {
+    if (!this.started || this.settings.volume <= 0) return;
+    if (type === 'cargo') {
+      this.tone(78, .14, .24, 'triangle', this.drivingBus);
+      this.tone(156, .075, .09, 'sine', this.drivingBus);
+      return;
+    }
+    if (type === 'boost') {
+      this.tone(110, .12, .13, 'triangle', this.drivingBus);
+      this.tone(220, .20, .08, 'sine', this.drivingBus);
+      return;
+    }
+    if (type === 'drift' || type === 'wind') {
+      const kind = type === 'drift' ? 'tire' : 'wind', duration = type === 'drift' ? .18 : .25;
+      const now = this.context.currentTime, { source, gain } = this.drivingNoise(kind, false);
+      gain.gain.setValueAtTime(0, now);
+      gain.gain.linearRampToValueAtTime(DRIVING_SOUNDS[kind].gain * 1.5, now + .025);
+      gain.gain.linearRampToValueAtTime(0, now + duration);
+      source.start(now); source.stop(now + duration + .03);
+    }
+  }
+  duckDrivingEffects() {
+    if (!this.started || this.settings.volume <= 0) return;
+    const now = this.context.currentTime, gain = this.drivingBus.gain;
+    if (typeof gain.cancelAndHoldAtTime === 'function') gain.cancelAndHoldAtTime(now);
+    else {
+      const current = gain.value;
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(current, now);
+    }
+    gain.linearRampToValueAtTime(.25, now + .015);
+    gain.setValueAtTime(.25, now + .365);
+    gain.linearRampToValueAtTime(1, now + .615);
+  }
+  stopDrivingEffects() {
+    if (this.drivingBus && this.context) {
+      const now = this.context.currentTime, gain = this.drivingBus.gain;
+      gain.cancelScheduledValues(now); gain.setValueAtTime(1, now);
+    }
+    for (const { source, nodes } of this.drivingVoices) {
+      source.onended = null;
+      source.stop(); source.disconnect();
+      nodes.forEach(node => node.disconnect());
+    }
+    this.drivingVoices.clear(); this.drivingLoops.clear();
   }
   effect(type) {
     this.start(); if (!this.started) return;
@@ -82,6 +178,7 @@ export class GameAudio {
     return gear;
   }
   dispose() {
+    this.stopDrivingEffects(); this.noiseBuffer = null;
     if (this.context) { this.context.close(); this.context = null; }
     this.started = false;
   }

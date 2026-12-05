@@ -35,6 +35,16 @@ export function drawMap(canvas, hud, buildings = [], options = {}) {
     ctx.strokeStyle = '#f8ebcf'; ctx.lineWidth = 10 / scale; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke();
     ctx.strokeStyle = '#c45a43'; ctx.lineWidth = expanded ? 3.5 / scale : 3.7 / scale; ctx.stroke();
   }
+  if (hud.delivery?.shortcutRoute?.length > 1) {
+    ctx.save();
+    ctx.beginPath();
+    hud.delivery.shortcutRoute.forEach((p, i) => i ? ctx.lineTo(p.x, p.z) : ctx.moveTo(p.x, p.z));
+    ctx.strokeStyle = '#fcf2d5'; ctx.lineWidth = 7 / scale;
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
+    ctx.strokeStyle = '#2d786a'; ctx.lineWidth = 3 / scale;
+    ctx.setLineDash([6 / scale, 4 / scale]); ctx.stroke();
+    ctx.restore();
+  }
   ctx.restore();
   if (expanded) {
     const label = (text, x, z) => { const [px, pz] = point(x, z); ctx.font = '600 11px Moro Sans, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#543d42'; ctx.fillText(text, px, pz); };

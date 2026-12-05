@@ -3,8 +3,10 @@ import { loadRemasterVehicle } from './vehicleAssets.js';
 import * as THREE from 'three';
 import { createWorld, createTrafficCar, createPerson, disposeScene } from './world.js';
 import { GameAudio } from './audio.js';
+import { RaceInteractions } from './raceInteractions.js';
+import { DeliveryInteractions } from './deliveryInteractions.js';
 import { MissionVisuals, missionMarkerKind, MARKER_COLORS } from './missionVisuals.js';
-import { MISSIONS, SPAWN, VEHICLES, WORLD, districtAt, writeSave } from './data.js';
+import { MISSIONS, INTERACTION_MISSIONS, SPAWN, VEHICLES, WORLD, districtAt, writeSave } from './data.js';
 import { clamp, lerp, distance, seededRandom, circleBoxCollision, sweptCheckpoint, roadRoute, nearestRoad } from './rules.js';
 
 const CAMERA_TARGET = new THREE.Vector3();
@@ -24,6 +26,8 @@ export default class GameEngine {
     this.nearMissCooldown = 0; this.collisionCooldown = 0; this.police = []; this.traffic = []; this.pedestrians = [];
     this.notifications = []; this.routePoints = []; this.routeRefresh = 0; this.random = seededRandom(2026);
     this.audio = new GameAudio(save.settings);
+    this.handbrakePressed = false; this.handbrakeReleased = false; this.gamepadBlocked = false;
+    this.motionRevision = 0; this.autoBoostCoast = false;
     this.init();
   }
 
@@ -64,6 +68,7 @@ export default class GameEngine {
       this.world = createWorld(this.scene, () => { if (!this.disposed) this.renderDirty = true; });
       this.callbacks.onLoad(46, '트램라인 대로를 여는 중입니다');
       this.createPlayer(); this.createTraffic(); this.createPedestrians(); this.createMarkers(); this.createEffects();
+      this.race = new RaceInteractions(this); this.delivery = new DeliveryInteractions(this);
       this.callbacks.onLoad(64, '차량이 기다리고 있습니다');
       const carPromise = this.loadCar();
       await Promise.race([carPromise, new Promise(resolve => { this.assetFallbackTimer = setTimeout(resolve, 12000); })]);
@@ -245,12 +250,21 @@ export default class GameEngine {
           if (key === 'enter' && !this.mission) { this.callbacks.onAction('missions'); return; }
         }
       }
-      if (this.paused) return;
+      if (this.paused || (event.repeat && !this.keys.has(key))) return;
+      const wasHeld = this.handbrakeHeld();
       this.keys.add(key);
+      if (key === ' ') this.handbrakeEdge(wasHeld, 'press');
       if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key) && !this.paused) this.intro = false;
     };
-    this.handleKeyUp = event => this.keys.delete(event.key.toLowerCase());
-    this.handleBlur = () => { this.keys.clear(); this.virtualKeys.clear(); };
+    this.handleKeyUp = event => {
+      const key = event.key.toLowerCase(), wasHeld = this.handbrakeHeld();
+      if (this.keys.delete(key) && key === ' ') this.handbrakeEdge(wasHeld, 'release');
+    };
+    this.handleBlur = () => {
+      this.keys.clear(); this.virtualKeys.clear(); this.gamepadBlocked = true;
+      this.gamepad = { steer: 0, throttle: 0, brake: 0, boost: false, handbrake: false };
+      this.cancelDrivingInput();
+    };
     this.handleVisibility = () => { if (document.hidden) { this.handleBlur(); if (this.ready && !this.paused) this.callbacks.onAction('blur'); } };
     this.handlePointer = () => this.audio.start();
     window.addEventListener('keydown', this.handleKeyDown); window.addEventListener('keyup', this.handleKeyUp);
@@ -266,7 +280,28 @@ export default class GameEngine {
   }
 
   input(key) { return this.keys.has(key) || this.virtualKeys.has(key); }
-  touchInput(key, down) { this.audio.start(); if (down) { this.virtualKeys.add(key); this.intro = false; } else this.virtualKeys.delete(key); }
+  handbrakeHeld() { return Boolean(this.input(' ') || this.gamepad?.handbrake); }
+  handbrakeEdge(wasHeld, reason) {
+    const held = this.handbrakeHeld();
+    if (reason === 'cancel') { this.cancelDrivingInput(); return; }
+    if (!wasHeld && held) this.handbrakePressed = true;
+    if (wasHeld && !held && reason === 'release') this.handbrakeReleased = true;
+  }
+  cancelDrivingInput() {
+    this.handbrakePressed = false; this.handbrakeReleased = false; this.autoBoostCoast = false;
+    this.race?.cancel(); this.delivery?.resetMotion(); this.audio.stopDrivingEffects?.();
+  }
+  touchInput(key, down, reason = 'release') {
+    this.audio.start();
+    const wasHeld = this.handbrakeHeld();
+    if (down) {
+      if (this.paused) return;
+      this.virtualKeys.add(key); this.intro = false;
+      if (key === ' ') this.handbrakeEdge(wasHeld, 'press');
+    } else if (this.virtualKeys.delete(key) && key === ' ') {
+      this.handbrakeEdge(wasHeld, reason);
+    }
+  }
   setPaused(paused) { this.paused = paused; this.renderDirty = true; this.handleBlur?.(); this.emitHud(); }
 
   loop = milliseconds => {
@@ -275,7 +310,10 @@ export default class GameEngine {
     const dt = Math.min(this.lastTime ? now - this.lastTime : 1 / 60, .2); this.lastTime = now;
     if (!this.paused) {
       this.accumulator += dt;
-      while (this.accumulator >= 1 / 60) { this.update(1 / 60); this.accumulator -= 1 / 60; }
+      while (!this.paused && this.accumulator + 1e-9 >= 1 / 60) {
+        this.update(1 / 60); this.accumulator = Math.max(0, this.accumulator - 1 / 60);
+      }
+      if (this.paused) this.accumulator = 0;
     }
     if (!this.paused || this.renderDirty) this.updateCamera(dt);
     if (this.time - this.lastHud > .08) { this.emitHud(); this.lastHud = this.time; }
@@ -289,10 +327,32 @@ export default class GameEngine {
 
   update(dt) {
     this.time += dt; this.collisionCooldown = Math.max(0, this.collisionCooldown - dt); this.nearMissCooldown = Math.max(0, this.nearMissCooldown - dt);
-    const previous = this.getPosition().clone();
+    const previous = this.getPosition().clone(), previousHeading = this.heading;
+    const revision = this.motionRevision;
+    this.drivingCollision = false; this.cargoCollision = false;
     this.readGamepad();
     if (this.onFoot) this.updateFoot(dt); else this.updateDriving(dt);
-    this.updateTraffic(dt); this.updatePolice(dt); this.updateMission(dt, previous); this.updateEffects(dt);
+    this.updateTraffic(dt); this.updatePolice(dt);
+    const moved = revision === this.motionRevision;
+    const context = { previous: moved ? previous : this.getPosition().clone(), previousHeading,
+      handbrake: this.handbrakeHeld(), steering: this.rawSteering || 0,
+      pressed: this.handbrakePressed, release: this.handbrakeReleased,
+      collision: this.drivingCollision || !moved, brake: this.drivingBrake || 0 };
+    this.handbrakePressed = false; this.handbrakeReleased = false;
+    this.race?.tick(dt, context);
+    if (!this.onFoot) this.car.position.copy(this.carPosition);
+    this.delivery?.update(dt, { previousHeading: moved ? previousHeading : this.heading, collided: this.cargoCollision && moved });
+    // Keep the new effects on their isolated audio bus. Music jobs keep their checkpoint-driven chords.
+    const musicCorner = INTERACTION_MISSIONS[this.mission?.id] === 'music' && [3, 4].includes(this.mission.stage) && Math.hypot(this.carPosition.x - 6, this.carPosition.z + 360) < 55;
+    const raceHud = this.race?.hud();
+    this.audio.updateDrivingEffects?.({ wind: !this.onFoot ? (raceHud?.slip || 0) : 0,
+      tire: !this.onFoot && !this.drivingCollision && context.handbrake && (raceHud || musicCorner) && this.speed > 8 ? clamp(Math.abs(this.sideSpeed) / 8, 0, 1) : 0 });
+    if (moved) this.updateMission(dt, previous);
+    else if (this.mission) {
+      this.mission.remaining -= dt; this.mission.elapsed += dt;
+      if (this.mission.remaining <= 0) this.failMission('시간이 끝났습니다. 다시 도전해 보세요.');
+    }
+    this.updateEffects(dt);
     for (const p of this.pedestrians) {
       p.mesh.visible = distance(p.mesh.position, this.getPosition()) < 115;
       if (!p.mesh.visible) continue;
@@ -310,43 +370,73 @@ export default class GameEngine {
 
   readGamepad() {
     const pad = navigator.getGamepads?.()?.[0];
+    const wasHeld = this.handbrakeHeld();
+    const padWasConnected = this.gamepadConnected;
+    this.gamepadConnected = Boolean(pad);
     this.gamepad = { steer: 0, throttle: 0, brake: 0, boost: false, handbrake: false };
-    if (!pad) return;
+    if (!pad) {
+      if (padWasConnected) { this.cancelDrivingInput(); this.gamepadBlocked = true; }
+      return;
+    }
+    if (this.gamepadBlocked) {
+      if (!pad.buttons[1]?.pressed && !pad.buttons[0]?.pressed &&
+          (pad.buttons[7]?.value || 0) < .1 && (pad.buttons[6]?.value || 0) < .1 &&
+          Math.abs(pad.axes[0] || 0) <= .12) this.gamepadBlocked = false;
+      else return;
+    }
     this.gamepad.steer = Math.abs(pad.axes[0] || 0) > .12 ? pad.axes[0] : 0;
     this.gamepad.throttle = pad.buttons[7]?.value || 0; this.gamepad.brake = pad.buttons[6]?.value || 0;
     this.gamepad.boost = pad.buttons[0]?.pressed; this.gamepad.handbrake = pad.buttons[1]?.pressed;
+    this.handbrakeEdge(wasHeld, this.gamepad.handbrake ? 'press' : 'release');
     if (this.gamepad.throttle || this.gamepad.steer) { this.intro = false; this.audio.start(); }
   }
 
   updateDriving(dt) {
+    this.rawSteering = 0; this.drivingBrake = 0;
     if (this.mission?.countdown > 0) { this.speed = 0; this.sideSpeed = 0; return; }
     const throttle = this.input('w') || this.input('arrowup') ? 1 : this.gamepad.throttle;
     const brake = this.input('s') || this.input('arrowdown') ? 1 : this.gamepad.brake;
     const handbrake = this.input(' ') || this.gamepad.handbrake;
     const left = this.input('a') || this.input('arrowleft'), right = this.input('d') || this.input('arrowright');
     const steering = clamp((left ? 1 : 0) - (right ? 1 : 0) - this.gamepad.steer, -1, 1);
+    this.rawSteering = steering; this.drivingBrake = brake;
     this.steer = lerp(this.steer, steering * this.save.settings.sensitivity, 1 - Math.exp(-dt * 7));
     const vehicle = VEHICLES.find(v => v.id === this.save.vehicle) || VEHICLES[0];
     const power = vehicle.factor + this.save.upgrade * .075;
     this.boosting = (this.input('shift') || this.gamepad.boost) && this.nitro > 1 && this.speed > 3 && throttle > 0;
-    const maxSpeed = (this.boosting ? 73 : 57) * power;
+    const automatic = this.race?.beforeDrive(dt, { brake, manualBoost: this.boosting }) || { acceleration: 0 };
+    const maxSpeed = (this.boosting ? 73 : automatic.speedLimit || 57) * power;
+    if (automatic.acceleration > 0) this.autoBoostCoast = true;
+    if (brake || this.boosting || this.speed < 0) this.autoBoostCoast = false;
     const acceleration = (this.boosting ? 28 : 16.5) * power;
     if (throttle) this.speed += acceleration * throttle * (1 - Math.max(this.speed, 0) / (maxSpeed * 1.14)) * dt;
     if (brake) this.speed -= (this.speed > 1 ? 35 : 9) * brake * dt;
     if (!throttle && !brake) this.speed = Math.sign(this.speed) * Math.max(0, Math.abs(this.speed) - (1.1 + this.speed * this.speed * .0013) * dt);
     if (handbrake) this.speed *= Math.exp(-dt * .75);
-    this.speed = clamp(this.speed, -13, maxSpeed);
+    if (!brake && this.speed > 0) this.speed += automatic.acceleration * dt;
+    // Let only the extra automatic momentum decay when its short reward ends.
+    if (this.autoBoostCoast && !automatic.acceleration && this.speed > maxSpeed) {
+      this.speed = Math.max(maxSpeed, this.speed - 14 * dt);
+    } else {
+      this.speed = clamp(this.speed, -13, maxSpeed);
+      if (!automatic.acceleration) this.autoBoostCoast = false;
+    }
     if (this.health < 20) this.speed = clamp(this.speed, -8, 28);
     const turnAmount = this.steer * (handbrake ? 1.55 : .95) * Math.min(Math.abs(this.speed) / 7, 1) * (this.speed < 0 ? -1 : 1) / (1 + Math.abs(this.speed) * .010);
     this.heading = ((this.heading + turnAmount * dt + Math.PI * 3) % TWO_PI) - Math.PI;
     this.sideSpeed = lerp(this.sideSpeed, -this.steer * this.speed * (handbrake ? .48 : .06), 1 - Math.exp(-dt * (handbrake ? 2.3 : 5.5)));
     const dx = (-Math.sin(this.heading) * this.speed + Math.cos(this.heading) * this.sideSpeed) * dt;
     const dz = (-Math.cos(this.heading) * this.speed - Math.sin(this.heading) * this.sideSpeed) * dt;
+    const beforeMove = this.carPosition.clone();
     this.carPosition.x += dx; this.carPosition.z += dz;
+    if (this.delivery?.constrainMove(beforeMove, this.carPosition, 1.25)) {
+      this.speed = 0; this.sideSpeed = 0; this.drivingCollision = true; this.autoBoostCoast = false;
+    }
     this.resolveCollisions(this.carPosition, 1.25, true);
     this.totalDistance += Math.hypot(dx, dz);
     if (Math.abs(this.carPosition.x) > 590 || Math.abs(this.carPosition.z) > 590) {
       this.carPosition.x = clamp(this.carPosition.x, -590, 590); this.carPosition.z = clamp(this.carPosition.z, -590, 590);
+      this.drivingCollision = true;
       if (Math.abs(this.speed) > 6) this.impact(5); this.speed *= -.28;
     }
     this.car.position.copy(this.carPosition); this.car.rotation.y = this.heading;
@@ -370,6 +460,8 @@ export default class GameEngine {
   }
 
   updateFoot(dt) {
+    this.rawSteering = 0; this.drivingBrake = 0;
+    const beforeMove = this.footPosition.clone();
     const forward = (this.input('w') || this.input('arrowup') ? 1 : 0) - (this.input('s') || this.input('arrowdown') ? 1 : 0);
     const side = (this.input('d') || this.input('arrowright') ? 1 : 0) - (this.input('a') || this.input('arrowleft') ? 1 : 0);
     const moving = forward || side; const running = this.input('shift');
@@ -380,6 +472,7 @@ export default class GameEngine {
       this.footHeading = angle; this.person.rotation.y = angle; this.totalDistance += speed * dt;
       this.person.userData.animate(this.time * (running ? 12 : 7));
     } else this.person.userData.animate(0);
+    this.delivery?.constrainMove(beforeMove, this.footPosition, .38);
     this.resolveCollisions(this.footPosition, .38, false);
     this.footPosition.x = clamp(this.footPosition.x, -585, 585); this.footPosition.z = clamp(this.footPosition.z, -585, 585);
     this.person.position.copy(this.footPosition); this.person.position.y = .28;
@@ -392,6 +485,7 @@ export default class GameEngine {
       const hit = circleBoxCollision(position.x, position.z, radius, collider);
       if (hit) {
         position.x += hit.nx * hit.depth; position.z += hit.nz * hit.depth;
+        if (car) { this.drivingCollision = true; this.autoBoostCoast = false; }
         if (car && Math.abs(this.speed) > 2) {
           this.impact(Math.min(24, Math.abs(this.speed) * .38));
           this.speed *= -.22; this.sideSpeed *= -.1;
@@ -401,7 +495,9 @@ export default class GameEngine {
   }
 
   impact(amount) {
+    this.drivingCollision = true; this.autoBoostCoast = false;
     if (this.collisionCooldown > 0) return;
+    this.cargoCollision = amount >= 5;
     this.collisionCooldown = .65; this.health = Math.max(0, this.health - amount); this.audio.effect('impact'); this.shake = .18;
     this.heat += amount * .3;
     for (const p of this.sparkPool) {
@@ -419,9 +515,18 @@ export default class GameEngine {
       const along = t.vertical ? p.z : p.x;
       const nearJunction = Math.abs(along - Math.round(along / 120) * 120);
       const redLight = Math.floor(this.time / 12) % 2 === (t.vertical ? 0 : 1);
-      const targetSpeed = redLight && nearJunction > 22 && nearJunction < 29 ? 0 : t.baseSpeed;
+      const rival = this.race?.rival;
+      const nextX = p.x - (t.vertical ? 0 : t.dir * t.speed * dt);
+      const nextZ = p.z - (t.vertical ? t.dir * t.speed * dt : 0);
+      const rivalAhead = rival && t.dir * (t.vertical ? p.z - rival.z : p.x - rival.x) > 0 &&
+        Math.abs(t.vertical ? p.x - rival.x : p.z - rival.z) < 2.8 &&
+        Math.hypot(nextX - rival.x, nextZ - rival.z) < 7;
+      const targetSpeed = rivalAhead || (redLight && nearJunction > 22 && nearJunction < 29) ? 0 : t.baseSpeed;
       t.speed = lerp(t.speed, targetSpeed, 1 - Math.exp(-dt * 3));
-      if (t.vertical) p.z -= t.dir * t.speed * dt; else p.x -= t.dir * t.speed * dt;
+      // Yield to the training courier ahead, never block traffic moving away.
+      if (!rivalAhead || Math.hypot(nextX - rival.x, nextZ - rival.z) >= 4) {
+        if (t.vertical) p.z -= t.dir * t.speed * dt; else p.x -= t.dir * t.speed * dt;
+      }
       if (t.vertical && Math.abs(p.z) > 580) p.z *= -1;
       if (!t.vertical && Math.abs(p.x) > 580) p.x *= -1;
       const d = distance(p, this.carPosition);
@@ -519,7 +624,10 @@ export default class GameEngine {
     this.car.position.copy(this.carPosition); this.car.rotation.y = this.heading;
     this.speed = 0; this.sideSpeed = 0; this.health = 100; this.nitro = 100; this.intro = false;
     this.mission = { ...definition, stage: 0, remaining: definition.time, elapsed: 0, countdown: 3.2, started: false };
-    this.waypoint = null; this.setPaused(false); this.updateMarker(); this.refreshRoute();
+    this.waypoint = null; this.setPaused(false);
+    if (INTERACTION_MISSIONS[id] === 'race') this.race?.start(this.mission);
+    this.delivery?.syncMission(this.mission);
+    this.updateMarker(); this.refreshRoute();
     this.callbacks.onMission(this.mission); this.emitHud();
     this.notify(definition.contact.toUpperCase(), definition.tagline, 'mission'); this.audio.effect('click'); return true;
   }
@@ -538,7 +646,13 @@ export default class GameEngine {
     if (m.remaining <= 0) { this.failMission('시간이 끝났습니다. 다시 도전해 보세요.'); return; }
     const checkpoint = m.checkpoints[m.stage];
     if (checkpoint && sweptCheckpoint(previous, this.getPosition(), { x: checkpoint[0], z: checkpoint[1] }, 15)) {
-      m.stage++; if (m.chords) this.audio.chord(m.chords[m.stage % m.chords.length]); else this.audio.effect('checkpoint');
+      m.stage++;
+      if (m.chords) {
+        if (m.stage === 4 && INTERACTION_MISSIONS[m.id] === 'music') this.audio.duckDrivingEffects?.();
+        this.audio.chord(m.chords[m.stage % m.chords.length]);
+      } else this.audio.effect('checkpoint');
+      // Capture the final delivery result before clearing the loaded cargo.
+      if (m.stage < m.checkpoints.length) this.delivery?.syncMission(m);
       if (m.id === 'getaway') {
         if (m.stage === 1) { this.setWanted(2); this.notify('가방 확보', '분류소로 이동하세요. 경찰이 접근합니다.', 'mission'); }
         if (m.stage === 2) {
@@ -560,18 +674,24 @@ export default class GameEngine {
     if (!this.save.completed.includes(m.id)) this.save.completed.push(m.id);
     const previous = Number(this.save.bestTimes[m.id]) || Infinity;
     this.save.bestTimes[m.id] = Math.min(previous, m.elapsed);
-    this.mission = null; this.setWanted(0); this.updateMarker(); this.refreshRoute(); this.syncSave();
+    const cargoResult = this.delivery?.result() || {};
+    this.mission = null; this.endDrivingInteractions(); this.setWanted(0); this.updateMarker(); this.refreshRoute(); this.syncSave();
     this.audio.effect('success');
-    this.callbacks.onResult({ success: true, name: m.name, reward, baseReward: m.reward, bonus, time: m.elapsed, record: m.elapsed < previous, id: m.id });
+    this.callbacks.onResult({ success: true, name: m.name, reward, baseReward: m.reward, bonus, time: m.elapsed, record: m.elapsed < previous, id: m.id, ...cargoResult });
     this.emitHud();
   }
 
   failMission(reason = '심부름을 취소했습니다.') {
     const m = this.mission; if (!m) return;
-    this.mission = null; this.updateMarker(); this.refreshRoute(); this.audio.effect('fail');
+    this.mission = null; this.endDrivingInteractions(); this.updateMarker(); this.refreshRoute(); this.audio.effect('fail');
     this.callbacks.onResult({ success: false, name: m.name, reason, id: m.id }); this.emitHud();
   }
-  abandonMission() { if (!this.mission) return; this.mission = null; this.setWanted(0); this.updateMarker(); this.refreshRoute(); this.notify('심부름 취소', '벌금 없이 자유 주행으로 돌아갑니다.', 'info'); this.emitHud(); }
+  abandonMission() { if (!this.mission) return; this.mission = null; this.endDrivingInteractions(); this.setWanted(0); this.updateMarker(); this.refreshRoute(); this.notify('심부름 취소', '벌금 없이 자유 주행으로 돌아갑니다.', 'info'); this.emitHud(); }
+
+  endDrivingInteractions() {
+    this.cancelDrivingInput();
+    this.race?.dispose(); this.delivery?.syncMission(null);
+  }
 
   updateMarker() {
     const p = this.mission?.checkpoints[this.mission.stage];
@@ -589,7 +709,8 @@ export default class GameEngine {
 
   refreshRoute() {
     if (!this.target) { this.routeMesh.count = 0; this.routePoints = []; return; }
-    const pos = this.getPosition(); const route = roadRoute(pos, this.target); this.routePoints = [{ x: pos.x, z: pos.z }, ...route];
+    const pos = this.getPosition(); const standard = roadRoute(pos, this.target);
+    const route = this.delivery?.routeFor(pos, standard) || standard; this.routePoints = [{ x: pos.x, z: pos.z }, ...route];
     const object = new THREE.Object3D(); let count = 0;
     for (let i = 1; i < this.routePoints.length; i++) {
       const a = this.routePoints[i - 1], b = this.routePoints[i], length = distance(a, b);
@@ -622,14 +743,17 @@ export default class GameEngine {
       if (distance(this.footPosition, this.carPosition) > 6) { this.notify('차량이 근처에 있습니다', '차에 가까이 이동한 뒤 E를 누르세요.', 'info'); return; }
       this.onFoot = false; this.person.visible = false; this.notify('다시 운전대를 잡았습니다', '도시를 자유롭게 누벼 보세요.', 'info');
     }
+    this.cancelDrivingInput(); this.race?.interrupt();
     this.intro = false; this.emitHud();
   }
 
   recover(notify = true) {
+    this.motionRevision++; this.cancelDrivingInput(); this.race?.interrupt();
     const point = nearestRoad(this.carPosition.x, this.carPosition.z);
     this.carPosition.set(point.x, .03, point.z); this.heading = point.heading; this.speed = 0; this.sideSpeed = 0;
     this.car.position.copy(this.carPosition); this.car.rotation.y = this.heading;
     this.onFoot = false; this.person.visible = false; this.health = Math.max(this.health, 40); this.intro = false;
+    this.delivery?.resetMotion(true);
     this.cameraHeading = this.heading; this.refreshRoute();
     if (notify) this.notify('도로로 복귀', '가장 가까운 거리로 차량을 복구했습니다.', 'info'); this.emitHud();
   }
@@ -653,7 +777,7 @@ export default class GameEngine {
     const changed = this.save.vehicle !== id;
     this.save.vehicle = id;
     if (notify) { this.save.paint = vehicle.color; this.bodyMaterial?.color.set(vehicle.color); this.syncSave(); this.notify('차량 열쇠를 받았습니다', `${vehicle.maker} ${vehicle.name} · 이제 운전할 수 있습니다`, 'success'); }
-    if (changed) void this.loadCar(id);
+    if (changed) { this.cancelDrivingInput(); this.race?.interrupt(); void this.loadCar(id); }
     this.renderDirty = true;
     return true;
   }
@@ -761,11 +885,13 @@ export default class GameEngine {
       carPosition: { x: this.carPosition.x, z: this.carPosition.z }, boosting: this.boosting, moving: !this.intro,
       mission: m ? { id: m.id, name: m.name, stage: m.stage, total: m.checkpoints.length, remaining: m.remaining, countdown: m.countdown, objective: m.id === 'circuit' ? `체크포인트 ${Math.min(m.stage + 1, m.checkpoints.length)} / ${m.checkpoints.length}` : m.objectives[m.stage] || m.objectives.at(-1), reward: m.reward } : null,
       police: this.police.map(p => ({ x: p.mesh.position.x, z: p.mesh.position.z })),
+      race: this.race?.hud() || null, delivery: this.delivery?.hud() || null,
     });
   }
 
   dispose() {
-    this.disposed = true; this.ready = false; cancelAnimationFrame(this.frame); clearTimeout(this.assetFallbackTimer); this.persist(); this.audio.dispose();
+    this.disposed = true; this.ready = false; cancelAnimationFrame(this.frame); clearTimeout(this.assetFallbackTimer); this.persist();
+    this.race?.dispose(); this.delivery?.dispose(); this.audio.dispose();
     this.missionVisuals?.dispose();
     window.removeEventListener('keydown', this.handleKeyDown); window.removeEventListener('keyup', this.handleKeyUp); window.removeEventListener('blur', this.handleBlur);
     document.removeEventListener('visibilitychange', this.handleVisibility); this.container.removeEventListener('pointerdown', this.handlePointer);

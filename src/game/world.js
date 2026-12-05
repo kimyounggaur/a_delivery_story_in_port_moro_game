@@ -124,6 +124,27 @@ function palmLeafGeometry(seed = 0) {
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.computeVertexNormals(); return g;
 }
 
+// The service lane curves through this one sidewalk corner. Its bevel leaves
+// the building footprint intact and puts the entire 7u lane at road level.
+function harborCornerGeometry(half, height) {
+  const shape = new THREE.Shape();
+  const cut = 59;
+  shape.moveTo(-half, half);
+  shape.lineTo(half, half);
+  shape.lineTo(half, -half);
+  shape.lineTo(half - cut, -half);
+  shape.lineTo(-half, half - cut);
+  shape.closePath();
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false });
+  geometry.rotateX(-Math.PI / 2);
+  geometry.translate(0, -height / 2, 0);
+  const pos = geometry.attributes.position, uv = geometry.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    uv.setXY(i, pos.getX(i) / 22, pos.getZ(i) / 22);
+  }
+  return geometry;
+}
+
 export function createWorld(scene, onRemasterChange) {
   const random = seededRandom(407);
   const mainBatch = new Batcher(true), fallbackBatches = new Map();
@@ -304,11 +325,21 @@ export function createWorld(scene, onRemasterChange) {
   const market = new Set(['60/180', '-60/180', '60/60', '-60/60']);
   for (let bx = -5; bx < 5; bx++) for (let bz = -5; bz < 5; bz++) {
     const x = bx * 120 + 60, z = bz * 120 + 60;
-    batch.box(curb, x, .1, z, 85.7, .24, 85.7);
-    const sidewalkGeo = new THREE.BoxGeometry(84.8, .22, 84.8);
-    const uv = sidewalkGeo.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 22, uv.getY(i) * 22);
-    batch.add(sidewalkGeo, sidewalk, x, .21, z);
+    const harborCorner = x === -420 && z === 60;
+    if (harborCorner) {
+      const curbGeo = harborCornerGeometry(85.7 / 2, .24);
+      const sidewalkGeo = harborCornerGeometry(84.8 / 2, .22);
+      batch.add(curbGeo, curb, x, .1, z);
+      batch.add(sidewalkGeo, sidewalk, x, .21, z);
+      curbGeo.dispose();
+      sidewalkGeo.dispose();
+    } else {
+      batch.box(curb, x, .1, z, 85.7, .24, 85.7);
+      const sidewalkGeo = new THREE.BoxGeometry(84.8, .22, 84.8);
+      const uv = sidewalkGeo.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 22, uv.getY(i) * 22);
+      batch.add(sidewalkGeo, sidewalk, x, .21, z);
+    }
     const park = (bx === -3 && bz === 0) || (bx === 1 && bz === 1) || (bx === -1 && bz === -3);
     if (park) {
       batch.box(grass, x, .34, z, 69, .1, 69);
@@ -361,8 +392,10 @@ export function createWorld(scene, onRemasterChange) {
         originalBuilding();
       }
       for (const dx of [-35, 35]) {
-        batch.box(stone, x + dx, .62, z + 22, 3.5, .9, 3.5);
-        batch.box(green, x + dx, 1.2, z + 22, 2.9, .55, 2.9);
+        // Keep this planter on the sidewalk beyond the beveled corner.
+        const px = x + dx + (harborCorner && dx < 0 ? 3 : 0);
+        batch.box(stone, px, .62, z + 22, 3.5, .9, 3.5);
+        batch.box(green, px, 1.2, z + 22, 2.9, .55, 2.9);
       }
     }
     if (Math.abs(x) < 310 || random() > .45) {
