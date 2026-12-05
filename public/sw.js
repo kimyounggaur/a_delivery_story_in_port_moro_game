@@ -1,4 +1,4 @@
-const CACHE = 'tramline-stories-ko-remaster-v3';
+const CACHE = 'tramline-stories-ko-remaster-v4';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => {

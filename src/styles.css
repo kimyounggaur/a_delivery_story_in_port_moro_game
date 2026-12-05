@@ -39,3 +39,104 @@
 @media(pointer:coarse) and (max-width:768px) and (min-height:591px){.touch-actions>.touch-small:first-child{display:flex}.drive-prompt{bottom:257px;padding:3px 0;min-height:0;background:none}.drive-prompt>.prompt-line,.drive-prompt>span,.drive-prompt>button{display:none}.drive-prompt .prompt-main p{font-size:10px;line-height:1.45}.drive-prompt .prompt-main p>strong{font-size:11px}.drive-prompt .prompt-main>svg{width:17px}.touch-button:focus-visible{outline-offset:2px}}
 .notifications{z-index:5;pointer-events:none}.notifications-over-panel{top:auto;bottom:66px;right:42px}.notifications-over-panel .toast{box-shadow:0 9px 34px #10141966}
 @media(max-width:768px){.notifications-over-panel{right:19px;left:19px;bottom:55px;width:auto}.notifications-over-panel .toast{max-width:350px;margin-left:auto}}
+
+/* Driving technique feedback stays next to the instruments. */
+.driving-feedback{position:relative;width:100%;margin:0 0 8px;padding:9px 11px;color:#fff3da;background:#263b4deF;border:1px solid #e5ceb37a;border-radius:4px;box-shadow:0 3px 14px #14274030;line-height:1.45}
+.feedback-title,.cargo-feedback,.gate-feedback{display:flex;align-items:center;gap:7px}
+.feedback-title strong,.cargo-feedback strong,.gate-feedback strong{font-size:12px;font-weight:700;word-break:keep-all}
+.feedback-title>svg,.gate-feedback>svg{color:#e9ab76}
+.race-feedback.interaction-ready{border-color:#eed3a0;background:#38596b}
+.slipstream-meter{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:6px 0 0 26px}
+.slipstream-meter>span{height:3px;background:#e4d7c84d;border-radius:2px;overflow:hidden}
+.slipstream-meter>span>i{display:block;height:100%;background:#ffcf8d;transform-origin:left}
+.cargo-feedback small{display:block;font-size:10px;color:#eadbc9}
+.cargo-lean{width:36px;height:30px;flex-shrink:0;display:grid;place-items:center;position:relative}
+.cargo-lean img{height:100%;width:100%;object-fit:contain;transition:transform .12s linear}
+.cargo-lean>span{position:absolute;right:-2px;bottom:-1px;padding:0 3px;font-size:12px;font-weight:700;text-shadow:0 1px 2px #162534;background:#263b4d;border-radius:2px;line-height:1}
+.cargo-tilting strong{color:#ffce9b}
+.cargo-strong strong{color:#ffb28f}
+.gate-feedback{padding-top:7px;margin-top:7px;border-top:1px solid #fff1d435}
+.gate-open>svg{color:#ffd7a3}
+.gate-bar{height:4px;width:16px;border-radius:1px;background:repeating-linear-gradient(130deg,#ffddab 0 4px,#b95f48 4px 8px);flex-shrink:0}
+.legend-shortcut{width:14px;border-top:2px dashed #6ec6a1}
+.map-legend{flex-wrap:wrap;row-gap:7px}
+.mission-driving-tip{font-size:10px;line-height:1.6;display:flex;align-items:flex-start;gap:8px;padding:9px 10px;margin:0 0 13px;border-left:2px solid #dba19a;background:#dfaaa310;color:#f0dbcc;word-break:keep-all}
+.mission-driving-tip>svg{color:#e6ae8a;margin-top:2px}
+.driving-help{padding:15px 0;margin:0 32px;flex-shrink:0;border-top:1px solid #e1aea82f;display:grid;grid-template-columns:repeat(3,1fr);gap:15px}
+.driving-help h3{display:flex;align-items:center;gap:9px;font-size:13px;color:#e3b1a6;grid-column:1/-1}
+.driving-help strong{font-size:12px;color:#f3dbca}
+.driving-help p{font-size:11px;line-height:1.65;color:#e4c7bb;word-break:keep-all;margin-top:5px}
+.result-cargo{display:flex;align-items:center;gap:9px;padding:9px 8px;margin:0 0 13px;text-align:left;font-size:12px;line-height:1.6;color:#f1dfc8;background:#e1aea812;border-radius:3px;flex-shrink:0}
+.result-cargo img,.result-cargo svg{width:32px;height:32px;object-fit:contain;flex-shrink:0}
+@media(pointer:coarse){
+  .touch-actions>.touch-handbrake{width:44px;height:44px;border-color:#eaddc097;background:#223e50e6}
+}
+@media(max-width:768px){
+  .driving-help{margin:0 20px;grid-template-columns:1fr;gap:9px}
+  .driving-feedback{padding:7px 8px;margin-bottom:5px}
+  .feedback-title strong,.cargo-feedback strong,.gate-feedback strong{font-size:11px}
+  .cargo-feedback small{font-size:9px}
+  .driving-interactions .active-mission-hud{top:124px}
+  .driving-interactions .wanted-display{top:124px;left:20px;right:auto;align-items:flex-start}
+  .driving-interactions .notifications:not(.notifications-over-panel){top:214px;left:20px;right:auto;width:min(155px,43%)}
+}
+@media(pointer:coarse) and (max-width:410px){
+  /* Two thumb columns: the right thumb can leave the accelerator to reach drift. */
+  .touch-controls{left:12px;right:12px;gap:8px}
+  .touch-actions{display:grid;grid-template-columns:repeat(3,44px);grid-template-rows:repeat(2,44px);gap:5px;justify-items:center}
+  .touch-actions>.touch-small:first-child{display:flex;width:44px;height:44px}
+  .touch-actions>.touch-button{width:44px;height:44px}
+  .touch-steering>.touch-button{width:44px;height:44px}
+  .touch-actions>.touch-accelerate{grid-column:3;grid-row:2}
+  .touch-actions>.touch-brake{grid-column:2;grid-row:2}
+  .bottom-left{bottom:182px}
+  .bottom-right{bottom:184px}
+}
+@media(pointer:coarse) and (max-width:360px){
+  .bottom-left{left:12px;width:134px}
+  .minimap-wrap{width:134px;height:86px}
+  .bottom-right{right:12px;width:146px}
+  .driving-interactions .bottom-left .location-number{display:none}
+}
+@media(max-width:410px) and (max-height:700px){
+  .driving-interactions .bottom-right .speedometer{margin-bottom:7px}
+  .driving-interactions .vehicle-label{padding-bottom:3px}
+  .driving-interactions .speed-line{height:50px}
+  .driving-interactions .speed-number{font-size:48px}
+  .driving-interactions .speed-unit{margin-bottom:5px}
+  .driving-interactions .radio-widget{padding-top:3px}
+}
+@media(max-height:590px) and (min-width:600px) and (pointer:coarse){
+  .game-shell{min-height:0}
+  .touch-actions>.touch-handbrake{width:44px;height:44px}
+  .driving-interactions .active-mission-hud{top:103px}
+  .driving-interactions .wanted-display{left:auto;right:24px;top:77px;align-items:flex-end}
+  .driving-interactions .notifications:not(.notifications-over-panel){top:180px;left:auto;right:24px;width:220px}
+}
+
+@media(max-width:410px) and (max-height:700px){
+  .driving-interactions .active-mission-hud{top:110px;left:auto;right:16px;width:181px;transform:none;padding:8px}
+  .driving-interactions .active-mission-hud>p{margin-top:4px}
+  .driving-interactions .mission-progress-track{margin-top:7px}
+  .driving-interactions .bottom-right .speedometer{width:100%}
+  .driving-interactions .wanted-display{top:110px;left:12px;right:auto}
+  .delivery-feedback{padding:4px 6px}
+  .delivery-feedback .cargo-lean{height:22px}
+  .delivery-feedback .gate-feedback{margin-top:2px;padding-top:2px}
+  .delivery-feedback .cargo-feedback,.delivery-feedback .gate-feedback{line-height:1.25}
+}
+@media(max-height:500px) and (min-width:600px) and (pointer:coarse){
+  .driving-interactions .active-mission-hud{top:91px;left:24px;right:auto;width:171px;transform:none;padding:6px 8px}
+  .driving-interactions .active-mission-hud>div:first-child>strong{font-size:17px}
+  .driving-interactions .active-mission-hud>p{font-size:9px;line-height:1.4;margin-top:3px}
+  .driving-interactions .mission-progress-track{margin-top:5px}
+  .driving-interactions .mission-distance{margin-top:3px}
+  .driving-interactions .minimap-wrap{height:72px}
+  .driving-interactions .delivery-feedback{padding:4px 6px}
+  .driving-interactions .delivery-feedback .cargo-lean{height:22px}
+  .driving-interactions .delivery-feedback .gate-feedback{margin-top:2px;padding-top:2px}
+  .driving-interactions .delivery-feedback .cargo-feedback,.driving-interactions .delivery-feedback .gate-feedback{line-height:1.25}
+  .driving-interactions .wanted-display{top:70px;left:50%;right:auto;transform:translateX(-50%)}
+  .driving-interactions .wanted-display:not(.wanted-active){visibility:hidden}
+  .driving-interactions .notifications:not(.notifications-over-panel){top:65px;left:50%;right:auto;width:205px;transform:translateX(-50%)}
+}

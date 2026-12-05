@@ -48,6 +48,8 @@ export function MissionsPanel({ save, hud, onStart, onCancel, onClose }) {
         <MissionArt mission={mission} />
         <div className="mission-detail-content"><p className="eyebrow">{mission.contact} <span> / </span> {mission.type}</p><h3>{mission.name}</h3><p className="detail-copy">{mission.description}</p>
           <div className="mission-rewards"><div><span>보상</span><strong>{money(mission.reward)}<small> + 시간 보너스</small></strong></div><div><span>제한 시간</span><strong>{clockTime(mission.time)}</strong></div></div>
+          {mission.id === 'circuit' && <p className="mission-driving-tip"><SteeringWheel size={17} /><span>앞차 뒤에서 바람길을 모으고, 코너 출구에서 사이드브레이크를 놓아 가속하세요.</span></p>}
+          {mission.id === 'delivery' && <p className="mission-driving-tip"><Package size={17} /><span>신문을 실으면 코너 전에 속도를 줄이세요. 부두 지름길은 열렸을 때 이용하세요.</span></p>}
           {save.bestTimes[mission.id] && <div className="personal-best"><Trophy size={15} /> 개인 최고 기록 <strong>{clockTime(save.bestTimes[mission.id])}</strong></div>}
           {hud.mission ? <div className="active-job-message"><span><FlagCheckered size={16} /> {hud.mission.name} 진행 중입니다.</span><button className="text-button" onClick={onCancel}>현재 심부름 취소 <X size={13} /></button></div> : <button className="primary-button w-full" onClick={() => onStart(mission.id)}>시작하기 <ArrowRight size={19} /></button>}
         </div>
@@ -96,7 +98,7 @@ export function MapPanel({ hud, engine, onClose, onMissions }) {
       <aside className="map-sidebar"><span className="eyebrow">현재 위치</span><h3>{hud.district.name.toLowerCase()}</h3><p>{hud.district.street}</p><div className="map-location-line"><MapPin size={17} /><span>{hud.target ? `목적지까지 ${hud.targetDistance}m` : '목적지를 선택하지 않았습니다'}</span></div><p className="map-help">지도에서 거리를 눌러 경로를 만들거나 아래에서 목적지를 고르세요.</p>
         <div className="location-list">{[['중심가', 6, -120, Buildings], ['스핀들 부두', -474, 0, Sun], ['종공 언덕', -234, -360, Diamond], ['인쇄공장 거리', 246, 120, PaintBrush]].map(([name, x, z, Icon]) => <button key={name} onClick={() => engine?.setWaypoint(x, z)}><Icon size={18} /><span>{name}</span><ArrowUpRight size={15} /></button>)}</div>
         {hud.target && !hud.mission && <button className="text-button" onClick={() => engine?.clearWaypoint()}><X size={14} /> 목적지 지우기</button>}
-        <button className="secondary-button w-full map-jobs-button" onClick={onMissions}><Briefcase size={17} /> 심부름 찾기 <ArrowRight size={16} /></button><div className="map-legend"><span><i className="legend-player" /> 나</span><span><i className="legend-job" /> 심부름</span><span><i className="legend-route" /> 경로</span></div>
+        <button className="secondary-button w-full map-jobs-button" onClick={onMissions}><Briefcase size={17} /> 심부름 찾기 <ArrowRight size={16} /></button><div className="map-legend"><span><i className="legend-player" /> 나</span><span><i className="legend-job" /> 심부름</span><span><i className="legend-route" /> 경로</span>{hud.delivery?.shortcutRoute?.length > 1 && <span><i className="legend-shortcut" /> 지름길</span>}</div>
       </aside>
     </div>
     <div className="panel-footer"><span><MapPin size={13} /> 거리를 눌러 목적지 설정</span><span><Key>M</Key> 도시로 돌아가기</span></div>
@@ -123,6 +125,12 @@ export function HelpPanel({ onClose }) {
   return <PanelFrame eyebrow="간단한 길 안내" title="거리를 내 것처럼" subtitle="길을 찾는 데 필요한 모든 것." onClose={onClose} className="help-panel">
     <div className="controls-grid"><div><h3><SteeringWheel size={20} /> 운전대를 잡고</h3>{[['W / ↑', '가속'], ['S / ↓', '제동 / 후진'], ['A D / ← →', '조향'], ['SPACE', '사이드브레이크와 드리프트'], ['SHIFT', '니트로 부스트'], ['C', '카메라 변경'], ['H', '경적'], ['R', '차량 복구']].map(([key, text]) => <div className="control-row" key={key}><span>{text}</span><Key>{key}</Key></div>)}</div><div><h3><Compass size={20} /> 도로 너머</h3>{[['E', '차량 타기 / 내리기'], ['W A S D', '도시 걷기'], ['SHIFT', '달리기'], ['M', '도시 지도와 목적지'], ['J / ENTER', '심부름과 임무'], ['G', '내 차고'], ['Q', '라디오 채널 변경'], ['ESC / P', '일시 정지 / 계속하기']].map(([key, text]) => <div className="control-row" key={key}><span>{text}</span><Key>{key}</Key></div>)}</div></div>
     <div className="tips-strip"><div><FlagCheckered size={22} /><p><strong>거리 경주로 시작해 보세요.</strong> 연두색 경로를 따라 모든 체크포인트를 통과하세요.</p></div><div><ShieldCheck size={22} /><p><strong>경찰을 쉽게 상대하지 마세요.</strong> 건물 뒤에서 시야를 끊고 13초 동안 숨어 있으세요.</p></div></div><div className="controller-note"><GameController size={20} /><span>컨트롤러를 연결했나요? 왼쪽 스틱 조향, RT 가속, LT 제동, A 부스트, B 드리프트.</span></div>
+    <div className="driving-help">
+      <h3><SteeringWheel size={19} /> 코너에서 배우는 주행</h3>
+      <div><strong>바람길 추월</strong><p>순환로 질주에서 앞차 뒤를 따라가세요. 추월 준비가 표시되면 빈 차선으로 조향하세요.</p></div>
+      <div><strong>드리프트 탈출</strong><p>코너 방향으로 조향하며 사이드브레이크를 누릅니다. 가속에서 손을 떼고 관성으로 돌다가 놓기 표시가 보일 때 손을 놓으세요.</p></div>
+      <div><strong>신문 배달길</strong><p>짐이 쏠리면 코너 전에 감속하세요. 열린 부두 지름길이나 큰길로 인계 지점에 가세요.</p></div>
+    </div>
     <MissionMarkerGuide />
     <div className="panel-footer"><span><span className="status-dot" /> 모바일 터치 조작 지원</span><span> 진행 상황 자동 저장</span></div>
   </PanelFrame>;
@@ -141,7 +149,7 @@ export function PausePanel({ save, hud, onClose, onNavigate }) {
 export function ResultPanel({ result, onClose, onRetry, onJobs }) {
   return <PanelFrame eyebrow={result.success ? '또 하나의 이야기 완성' : '모든 이야기에는 우회로가 있습니다'} title={result.success ? '잘 해냈습니다' : '이번에는 아쉽네요'} onClose={onClose} className={`result-panel ${result.success ? 'success-result' : ''}`}>
     <div className="result-icon">{result.success ? <Trophy size={53} weight="light" /> : <FlagCheckered size={53} weight="light" />}</div><p className="result-job">{result.name}</p>
-    {result.success ? <><p className="result-amount">+{money(result.reward)}</p><p className="result-copy">조금 더 여유롭고, 조금 더 유명해졌습니다.</p><div className="result-stats"><div><span>완주 시간</span><strong>{clockTime(result.time)}</strong></div><div><span>시간 보너스</span><strong>{money(result.bonus)}</strong></div>{result.record && <div className="record-badge"><Trophy size={16} /> 개인 최고 기록</div>}</div></> : <p className="result-copy">{result.reason}</p>}
+    {result.success ? <><p className="result-amount">+{money(result.reward)}</p><p className="result-copy">조금 더 여유롭고, 조금 더 유명해졌습니다.</p><div className="result-stats"><div><span>완주 시간</span><strong>{clockTime(result.time)}</strong></div><div><span>시간 보너스</span><strong>{money(result.bonus)}</strong></div>{result.record && <div className="record-badge"><Trophy size={16} /> 개인 최고 기록</div>}</div>{typeof result.cargoSummary === 'string' && <div className="result-cargo"><ParcelIcon /><p>{result.cargoSummary}</p></div>}</> : <p className="result-copy">{result.reason}</p>}
     <button className="primary-button w-full" onClick={result.success ? onClose : () => onRetry(result.id)}>{result.success ? '도시로 돌아가기' : '다시 도전하기'}<ArrowRight size={18} /></button><button className="text-button result-other" onClick={onJobs}>다른 심부름 찾기 <ArrowUpRight size={15} /></button>
   </PanelFrame>;
 }
