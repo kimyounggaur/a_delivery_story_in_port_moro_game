@@ -53,6 +53,10 @@ export class GameAudio {
     if (type === 'click') this.tone(760, .07, .06);
     if (type === 'fail') { this.tone(220, .4, .2); setTimeout(() => this.tone(164, .55, .2), 180); }
   }
+  chord(frequencies) {
+    this.start(); if (!this.started) return;
+    frequencies.forEach((f, i) => setTimeout(() => this.tone(f, i ? 1.1 : 1.3, i ? .1 : .14, 'triangle'), i * 30));
+  }
   update(speed, throttle, wanted, time, paused = false) {
     if (!this.started) return;
     const c = this.context, now = c.currentTime;

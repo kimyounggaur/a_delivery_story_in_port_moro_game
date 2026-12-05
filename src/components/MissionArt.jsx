@@ -31,7 +31,7 @@ export function ParcelIcon() {
 }
 
 export function MissionArt({ mission }) {
-  const art = MISSION_ART[mission.id];
+  const art = MISSION_ART[mission.id] ?? mission.art;
   return <div className="mission-art remaster-mission-art">
     {art ? <img src={url(art.path)} alt={art.label} decoding="async" /> : <Package size={50} />}
     <span className="art-label">{mission.difficulty}</span>

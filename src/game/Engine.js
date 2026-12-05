@@ -533,12 +533,12 @@ export default class GameEngine {
       return;
     }
     if (m.countdown > 0) { m.countdown -= dt; this.speed = 0; return; }
-    if (!m.started) { m.started = true; this.audio.effect('checkpoint'); }
+    if (!m.started) { m.started = true; if (m.chords) this.audio.chord(m.chords[0]); else this.audio.effect('checkpoint'); }
     m.remaining -= dt; m.elapsed += dt;
     if (m.remaining <= 0) { this.failMission('시간이 끝났습니다. 다시 도전해 보세요.'); return; }
     const checkpoint = m.checkpoints[m.stage];
     if (checkpoint && sweptCheckpoint(previous, this.getPosition(), { x: checkpoint[0], z: checkpoint[1] }, 15)) {
-      m.stage++; this.audio.effect('checkpoint');
+      m.stage++; if (m.chords) this.audio.chord(m.chords[m.stage % m.chords.length]); else this.audio.effect('checkpoint');
       if (m.id === 'getaway') {
         if (m.stage === 1) { this.setWanted(2); this.notify('가방 확보', '분류소로 이동하세요. 경찰이 접근합니다.', 'mission'); }
         if (m.stage === 2) {
@@ -546,6 +546,7 @@ export default class GameEngine {
           if (!this.wanted) { this.completeMission(); return; }
         }
       } else if (m.stage >= m.checkpoints.length) { this.completeMission(); return; }
+      else if (m.notes) { const note = m.notes[m.stage - 1]; if (note) this.notify(note[0], note[1], 'mission'); }
       else this.notify(m.id === 'circuit' ? '체크포인트' : '상자 수령', m.id === 'circuit' ? `${m.stage} / ${m.checkpoints.length} · 계속 달리세요` : '스핀들 부두로 가져가세요. 경로를 표시했습니다.', 'mission');
       this.updateMarker(); this.refreshRoute(); this.emitHud();
     }

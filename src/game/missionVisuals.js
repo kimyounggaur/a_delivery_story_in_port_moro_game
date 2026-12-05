@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { WORLD } from './data.js';
+import { WORLD, MISSIONS } from './data.js';
 import { disposeScene } from './world.js';
 
 const ASSETS = {
@@ -13,7 +13,7 @@ const ASSETS = {
 
 export function missionMarkerKind(mission) {
   if (!mission) return null;
-  if (mission.id === 'circuit') return mission.stage < (mission.checkpoints?.length ?? mission.total) ? 'race' : null;
+  if (mission.id === 'circuit' || MISSIONS.find(m => m.id === mission.id)?.marker === 'race') return mission.stage < (mission.checkpoints?.length ?? mission.total) ? 'race' : null;
   if (mission.stage === 0) return 'pickup';
   if (mission.stage === 1) return 'dropoff';
   return null;

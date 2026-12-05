@@ -39,7 +39,7 @@ export function MissionsPanel({ save, hud, onStart, onCancel, onClose }) {
   const mission = MISSIONS.find(m => m.id === selected);
   const list = MISSIONS.filter(m => filter === 'all' || m.category === filter);
   return <PanelFrame eyebrow="이름을 알려 보세요" title="다음 이야기를 찾아보세요" subtitle="기회의 도시, 흥미로운 사람들." onClose={onClose} className="missions-panel">
-    <div className="panel-tabs" role="tablist" aria-label="심부름 분류">{[['all', '전체'], ['story', '이야기'], ['racing', '경주'], ['delivery', '배달']].map(([id, label]) => <button role="tab" aria-selected={filter === id} key={id} className={filter === id ? 'selected' : ''} onClick={() => { setFilter(id); const first = MISSIONS.find(m => id === 'all' || m.category === id); if (first) setSelected(first.id); }}>{label}{id === 'all' && <span>03</span>}</button>)}</div>
+    <div className="panel-tabs" role="tablist" aria-label="심부름 분류">{[['all', '전체'], ['story', '이야기'], ['racing', '경주'], ['delivery', '배달']].map(([id, label]) => <button role="tab" aria-selected={filter === id} key={id} className={filter === id ? 'selected' : ''} onClick={() => { setFilter(id); const first = MISSIONS.find(m => id === 'all' || m.category === id); if (first) setSelected(first.id); }}>{label}{id === 'all' && <span>{String(MISSIONS.length).padStart(2, '0')}</span>}</button>)}</div>
     <div className="mission-browser">
       <div className="mission-list">{list.map((m, i) => { const MissionIcon = ICONS[m.icon]; return <button key={m.id} className={`mission-option ${selected === m.id ? 'active' : ''}`} onClick={() => setSelected(m.id)}>
         <span className="mission-num">0{MISSIONS.indexOf(m) + 1}</span><div className="mission-option-icon">{m.id === 'delivery' ? <ParcelIcon /> : <MissionIcon size={23} weight="light" />}</div><div><span className="eyebrow">{m.type}</span><h3>{m.name}</h3><p>{m.location}</p></div><span className="mission-option-end">{save.completed.includes(m.id) ? <CheckCircle size={18} weight="fill" /> : <ArrowUpRight size={19} />}</span>
@@ -53,7 +53,7 @@ export function MissionsPanel({ save, hud, onStart, onCancel, onClose }) {
         </div>
       </div>
     </div>
-    <div className="panel-footer"><span><span className="status-dot" /> {save.completed.length} / 3개 심부름 완료</span><span>보유 금액 <strong>{money(save.cash)}</strong></span></div>
+    <div className="panel-footer"><span><span className="status-dot" /> {save.completed.length} / {MISSIONS.length}개 심부름 완료</span><span>보유 금액 <strong>{money(save.cash)}</strong></span></div>
   </PanelFrame>;
 }
 
