@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ArrowRight, Briefcase, CarProfile, Check, CheckCircle, Compass, FlagCheckered, GameController, GearSix, Heart, Keyboard, MapPin, MusicNotes, Pause, Play, Plus, Radio, Shield, SpeakerHigh, SpeakerSlash, Star, SteeringWheel, Sun, X, Lightning, PersonSimpleWalk, ArrowCounterClockwise, CaretLeft, CaretRight, ArrowUp, ArrowDown, Hand, Question, Bag, Wrench } from '@phosphor-icons/react';
 import GameEngine from './game/Engine.js';
-import { readSave, VEHICLES, money, clockTime } from './game/data.js';
+import { readSave, VEHICLES, MISSIONS, money, clockTime } from './game/data.js';
 import Minimap from './components/Minimap.jsx';
 import { GaragePanel, HelpPanel, MapPanel, MissionsPanel, PausePanel, ResultPanel, SettingsPanel } from './components/Panels.jsx';
 import { MissionStageIcon } from './components/MissionArt.jsx';
@@ -16,7 +16,7 @@ function Brand({ small = false }) {
 }
 
 function Navigation({ panel, onOpen }) {
-  return <nav className="main-navigation" aria-label="게임 탐색">{[['explore', '둘러보기', Compass], ['missions', '심부름', Briefcase], ['garage', '차고', CarProfile]].map(([id, name, Icon]) => <button key={id} onClick={() => onOpen(id)} className={(id === 'explore' ? !panel || panel === 'map' : panel === id) ? 'active' : ''}><Icon size={16} weight="regular" /><span>{name}</span>{id === 'missions' && <i>3</i>}</button>)}</nav>;
+  return <nav className="main-navigation" aria-label="게임 탐색">{[['explore', '둘러보기', Compass], ['missions', '심부름', Briefcase], ['garage', '차고', CarProfile]].map(([id, name, Icon]) => <button key={id} onClick={() => onOpen(id)} className={(id === 'explore' ? !panel || panel === 'map' : panel === id) ? 'active' : ''}><Icon size={16} weight="regular" /><span>{name}</span>{id === 'missions' && <i>{MISSIONS.length}</i>}</button>)}</nav>;
 }
 
 function Speedometer({ hud, vehicle }) {

@@ -1,3 +1,5 @@
+import { MUSIC_MISSIONS } from './music.js';
+
 export const WORLD = { min: -600, max: 600, spacing: 120, roadWidth: 34, ocean: -650 };
 export const SPAWN = { x: 6, z: 210, heading: 0 };
 export const SAVE_KEY = 'tramline-stories-v1';
@@ -45,6 +47,7 @@ export const MISSIONS = [
     checkpoints: [[246, 120], [-474, 0]],
     objectives: ['밀봉된 상자 수령하기', '스핀들 부두에 상자 배달하기'],
   },
+  ...MUSIC_MISSIONS,
 ];
 
 export const DEFAULT_SAVE = {

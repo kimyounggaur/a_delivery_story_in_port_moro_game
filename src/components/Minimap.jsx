@@ -45,7 +45,7 @@ export function drawMap(canvas, hud, buildings = [], options = {}) {
     const [px, py] = point(...m.checkpoints[0]);
     if (px < 10 || py < 10 || px > w - 10 || py > h - 10) continue;
     ctx.save(); ctx.translate(px, py); ctx.rotate(Math.PI / 4); ctx.fillStyle = m.id === 'getaway' ? '#d27b62' : '#517d98';
-    ctx.fillRect(-5.5, -5.5, 11, 11); ctx.restore(); ctx.fillStyle = '#fff2d7'; ctx.font = '700 8px Moro Sans'; ctx.textAlign = 'center'; ctx.fillText(m.id === 'getaway' ? '가' : m.id === 'circuit' ? '경' : '배', px, py + 2.8);
+    ctx.fillRect(-5.5, -5.5, 11, 11); ctx.restore(); ctx.fillStyle = '#fff2d7'; ctx.font = '700 8px Moro Sans'; ctx.textAlign = 'center'; ctx.fillText(m.mapLetter || (m.id === 'getaway' ? '가' : m.id === 'circuit' ? '경' : '배'), px, py + 2.8);
   }
   if (hud.target) {
     const [x, y] = point(hud.target.x, hud.target.z);
