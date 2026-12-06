@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, ArrowRight, Briefcase, CarProfile, Check, CheckCircle, Compass, FlagCheckered, GameController, GearSix, Heart, Keyboard, MapPin, MusicNotes, Pause, Play, Plus, Radio, Shield, SpeakerHigh, SpeakerSlash, Star, SteeringWheel, Sun, X, Lightning, PersonSimpleWalk, ArrowCounterClockwise, CaretLeft, CaretRight, ArrowUp, ArrowDown, Hand, Question, Bag, Wrench } from '@phosphor-icons/react';
+import { ArrowUpRight, ArrowRight, Briefcase, CarProfile, Check, CheckCircle, Compass, FlagCheckered, GameController, GearSix, Heart, Keyboard, MapPin, MusicNotes, Pause, Play, Plus, Radio, Shield, SpeakerHigh, SpeakerSlash, Star, SteeringWheel, Sun, X, Lightning, PersonSimpleWalk, ArrowCounterClockwise, CaretLeft, CaretRight, ArrowUp, ArrowDown, Hand, Question, Bag, Wrench, BookOpen } from '@phosphor-icons/react';
 import GameEngine from './game/Engine.js';
 import { readSave, VEHICLES, MISSIONS, money, clockTime } from './game/data.js';
 import Minimap from './components/Minimap.jsx';
 import { GaragePanel, HelpPanel, MapPanel, MissionsPanel, PausePanel, ResultPanel, SettingsPanel } from './components/Panels.jsx';
 import { MissionStageIcon } from './components/MissionArt.jsx';
+import Rulebook from './components/Rulebook.jsx';
 
 const PARCEL_ICON = import.meta.env.BASE_URL + 'remaster/cargo/parcel_icon.png';
 const GATE_LABELS = {
@@ -25,7 +26,7 @@ function Brand({ small = false }) {
 }
 
 function Navigation({ panel, onOpen }) {
-  return <nav className="main-navigation" aria-label="게임 탐색">{[['explore', '둘러보기', Compass], ['missions', '심부름', Briefcase], ['garage', '차고', CarProfile]].map(([id, name, Icon]) => <button key={id} onClick={() => onOpen(id)} className={(id === 'explore' ? !panel || panel === 'map' : panel === id) ? 'active' : ''}><Icon size={16} weight="regular" /><span>{name}</span>{id === 'missions' && <i>{MISSIONS.length}</i>}</button>)}</nav>;
+  return <nav className="main-navigation" aria-label="게임 탐색">{[['explore', '둘러보기', Compass], ['missions', '심부름', Briefcase], ['garage', '차고', CarProfile], ['rulebook', '롤북', BookOpen]].map(([id, name, Icon]) => <button key={id} aria-label={id === 'rulebook' ? '게임 롤북' : undefined} aria-haspopup={id === 'rulebook' ? 'dialog' : undefined} aria-expanded={id === 'rulebook' ? panel === 'rulebook' : undefined} onClick={() => onOpen(id)} className={(id === 'explore' ? !panel || panel === 'map' : panel === id) ? 'active' : ''}><Icon size={16} weight="regular" /><span>{name}</span>{id === 'missions' && <i>{MISSIONS.length}</i>}</button>)}</nav>;
 }
 
 function Speedometer({ hud, vehicle }) {
@@ -152,7 +153,7 @@ export default function App() {
 
       {welcomeVisible && <section className="tram-ticket" aria-label="트램라인 스토리즈 시작 메뉴">
         <div className="ticket-stub"><span>포트 모로</span><strong>01</strong><small>종일<br/>자유 이용권</small><i>|||| || ||| ||||| ||</i></div>
-        <div className="ticket-body"><span className="ticket-kicker">작은 도시, 나만의 속도.</span><h2>트램라인<br/><em>스토리즈.</em></h2><p>배달차 한 대, 특별한 세 가지 심부름, 그리고 길을 잃어도 좋은 항구.</p>
+        <div className="ticket-body"><span className="ticket-kicker">작은 도시, 나만의 속도.</span><h2>트램라인<br/><em>스토리즈.</em></h2><p>배달차 한 대, 특별한 {MISSIONS.length}가지 심부름, 그리고 길을 잃어도 좋은 항구.</p>
           <div className="ticket-route"><i/><span>시계시장</span><b/><i/><span>스핀들 부두</span><b/><i/></div>
           <div className="ticket-actions"><button onClick={() => {setWelcomeDismissed(true);engine?.audio.start();engine?.renderer.domElement.focus();}}>출근하고 운전하기 <ArrowRight size={20}/></button><button onClick={() => {setWelcomeDismissed(true);openPanel('help');}}>운전 안내</button></div>
         </div><span className="ticket-validation">계획 없이 떠나는 오후 한 번 유효</span>
@@ -171,6 +172,7 @@ export default function App() {
     {panel === 'map' && <MapPanel hud={hud} engine={engine} onClose={closePanel} onMissions={() => openPanel('missions')} />}
     {panel === 'settings' && <SettingsPanel save={save} engine={engine} onClose={closePanel} />}
     {panel === 'help' && <HelpPanel onClose={closePanel} />}
+    {panel === 'rulebook' && <Rulebook onClose={closePanel} />}
     {panel === 'pause' && <PausePanel save={save} hud={hud} onClose={closePanel} onNavigate={openPanel} />}
     {panel === 'result' && result && <ResultPanel result={result} onClose={closePanel} onRetry={startMission} onJobs={() => openPanel('missions')} />}
 
