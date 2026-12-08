@@ -6,12 +6,23 @@ import { GameAudio } from './audio.js';
 import { RaceInteractions } from './raceInteractions.js';
 import { DeliveryInteractions } from './deliveryInteractions.js';
 import { MissionVisuals, missionMarkerKind, MARKER_COLORS } from './missionVisuals.js';
-import { MISSIONS, INTERACTION_MISSIONS, SPAWN, VEHICLES, WORLD, districtAt, writeSave } from './data.js';
+import { MISSIONS, INTERACTION_MISSIONS, SPAWN, VEHICLES, districtAt, writeSave } from './data.js';
+import { LINES, TRAM_BOULEVARD } from './roads.js';
 import { clamp, lerp, distance, seededRandom, circleBoxCollision, sweptCheckpoint, roadRoute, nearestRoad } from './rules.js';
 
 const CAMERA_TARGET = new THREE.Vector3();
 const LOOK_TARGET = new THREE.Vector3();
 const TWO_PI = Math.PI * 2;
+
+// The line may be absent on a hand-created traffic record. Attach the closest
+// through line of the same orientation (existing lane centres are unchanged).
+function trafficLine(t) {
+  if (t.line) return t.line;
+  const lines = t.vertical ? LINES.ns : LINES.ew;
+  const lateral = Number.isFinite(t.road) ? t.road : (t.vertical ? t.mesh.position.x : t.mesh.position.z);
+  t.line = lines.reduce((nearest, line) => !nearest || Math.abs(line.c - lateral) < Math.abs(nearest.c - lateral) ? line : nearest, null);
+  return t.line;
+}
 
 export default class GameEngine {
   constructor(container, save, callbacks) {
@@ -167,15 +178,16 @@ export default class GameEngine {
     const colors = ['#bfc0b6', '#586263', '#b8a68d', '#4c696e', '#9d553d', '#ddddcd', '#303e3a'];
     for (let i = 0; i < 30; i++) {
       const mesh = createTrafficCar(colors[i % colors.length]);
-      const vertical = i % 2 === 0, road = (Math.floor(random() * 9) - 4) * 120;
-      const dir = random() > .5 ? 1 : -1, lane = dir * 6;
-      const along = random() * 1120 - 560;
+      const vertical = i % 2 === 0, lines = vertical ? LINES.ns : LINES.ew;
+      const line = lines[Math.floor(random() * lines.length)], road = line.c;
+      const dir = random() > .5 ? 1 : -1, lane = dir * line.lane;
+      const along = (line.a + 40) + random() * (line.b - line.a - 80);
       mesh.position.set(vertical ? road + lane : along, .025, vertical ? along : road + lane);
       if (distance(mesh.position, this.carPosition) < 25) mesh.position.z -= 75;
       mesh.rotation.y = vertical ? dir === 1 ? 0 : Math.PI : dir === 1 ? Math.PI / 2 : -Math.PI / 2;
       mesh.visible = distance(mesh.position, this.carPosition) < 225;
       this.scene.add(mesh);
-      this.traffic.push({ mesh, vertical, road, dir, speed: 9 + random() * 7, baseSpeed: 9 + random() * 7, stopped: 0, nearMiss: false });
+      this.traffic.push({ mesh, vertical, road, line, dir, speed: 9 + random() * 7, baseSpeed: 9 + random() * 7, stopped: 0, nearMiss: false });
     }
     // A few parked cars give the opening boulevard scale without blocking the lane.
     for (let i = 0; i < 8; i++) {
@@ -186,9 +198,12 @@ export default class GameEngine {
 
   createPedestrians() {
     const random = seededRandom(947), colors = ['#bba991', '#384c4e', '#9b7862', '#687c71', '#a2a691', '#687381'];
+    const tramLine = LINES.ns.find(line => line.id === TRAM_BOULEVARD);
+    const pedestrianLines = LINES.ns.slice(1, 7);
     for (let i = 0; i < 40; i++) {
       const person = createPerson(colors[i % colors.length], i % 3 ? '#af8160' : '#76513b');
-      const x = i < 16 ? (i % 2 ? -20 : 20) : (Math.floor(random() * 6) - 3) * 120 + (i % 2 ? -20 : 20);
+      const line = i < 16 ? tramLine : pedestrianLines[Math.floor(random() * pedestrianLines.length)];
+      const x = line.c + (i % 2 ? -1 : 1) * (line.width / 2 + 3);
       const z = i < 16 ? random() * 460 - 260 : random() * 900 - 450;
       person.position.set(x, .27, z); person.rotation.y = i % 2 ? 0 : Math.PI;
       person.visible = distance(person.position, this.carPosition) < 115;
@@ -512,8 +527,9 @@ export default class GameEngine {
       const p = t.mesh.position;
       t.mesh.visible = distance(p, this.getPosition()) < 225;
       if (t.stopped > 0) { t.stopped -= dt; continue; }
+      const line = trafficLine(t);
       const along = t.vertical ? p.z : p.x;
-      const nearJunction = Math.abs(along - Math.round(along / 120) * 120);
+      const nearJunction = line.stops.reduce((distance, stop) => Math.min(distance, Math.abs(along - stop)), Infinity);
       const redLight = Math.floor(this.time / 12) % 2 === (t.vertical ? 0 : 1);
       const rival = this.race?.rival;
       const nextX = p.x - (t.vertical ? 0 : t.dir * t.speed * dt);
@@ -527,8 +543,8 @@ export default class GameEngine {
       if (!rivalAhead || Math.hypot(nextX - rival.x, nextZ - rival.z) >= 4) {
         if (t.vertical) p.z -= t.dir * t.speed * dt; else p.x -= t.dir * t.speed * dt;
       }
-      if (t.vertical && Math.abs(p.z) > 580) p.z *= -1;
-      if (!t.vertical && Math.abs(p.x) > 580) p.x *= -1;
+      if (t.vertical && (p.z < line.a + 20 || p.z > line.b - 20)) p.z = line.a + line.b - p.z;
+      if (!t.vertical && (p.x < line.a + 20 || p.x > line.b - 20)) p.x = line.a + line.b - p.x;
       const d = distance(p, this.carPosition);
       if (!this.onFoot && d < 3.6 && Math.abs(p.x - this.carPosition.x) < 2 && Math.abs(p.z - this.carPosition.z) < 4.2) {
         this.impact(Math.min(15, 4 + Math.abs(this.speed) * .18)); this.speed *= -.24; t.stopped = 2;

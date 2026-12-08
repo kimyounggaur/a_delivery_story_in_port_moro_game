@@ -1,4 +1,5 @@
-import { WORLD } from './data.js';
+import { NETWORK } from './roads.js';
+import { nearestRoadOn, roadRouteOn } from './roadNetwork.js';
 
 export const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 export const lerp = (a, b, t) => a + (b - a) * t;
@@ -13,35 +14,8 @@ export function seededRandom(seed = 49) {
   };
 }
 
-export function nearestRoad(x, z) {
-  const sx = clamp(Math.round(x / WORLD.spacing) * WORLD.spacing, -480, 480);
-  const sz = clamp(Math.round(z / WORLD.spacing) * WORLD.spacing, -480, 480);
-  return Math.abs(x - sx) < Math.abs(z - sz)
-    ? { x: sx + 6, z: clamp(z, -560, 560), heading: 0 }
-    : { x: clamp(x, -560, 560), z: sz - 6, heading: Math.PI / 2 };
-}
-
-// Routes stay on the road graph; a short local connector reaches the final marker.
-export function roadRoute(from, to) {
-  const s = WORLD.spacing;
-  const nodes = [];
-  const startX = clamp(Math.round(from.x / s) * s, -480, 480);
-  const startZ = clamp(Math.round(from.z / s) * s, -480, 480);
-  const endX = clamp(Math.round(to.x / s) * s, -480, 480);
-  const endZ = clamp(Math.round(to.z / s) * s, -480, 480);
-  const verticalStart = Math.abs(from.x - startX) < Math.abs(from.z - startZ);
-  if (verticalStart) {
-    nodes.push({ x: startX + 6, z: from.z });
-    nodes.push({ x: startX + 6, z: endZ + 6 });
-    nodes.push({ x: endX + 6, z: endZ + 6 });
-  } else {
-    nodes.push({ x: from.x, z: startZ + 6 });
-    nodes.push({ x: endX + 6, z: startZ + 6 });
-    nodes.push({ x: endX + 6, z: endZ + 6 });
-  }
-  nodes.push({ x: to.x, z: to.z });
-  return nodes.filter((p, i) => i === 0 || distance(p, nodes[i - 1]) > 2);
-}
+export const nearestRoad = (x, z) => nearestRoadOn(NETWORK, x, z);
+export const roadRoute = (from, to) => roadRouteOn(NETWORK, from, to);
 
 export function circleBoxCollision(x, z, radius, box) {
   const closestX = clamp(x, box.minX, box.maxX);

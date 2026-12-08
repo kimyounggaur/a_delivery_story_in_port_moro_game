@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { WORLD, MISSIONS } from './data.js';
+import { MISSIONS } from './data.js';
+import { NETWORK } from './roads.js';
+import { nearestJunction, halfWidthAt } from './roadNetwork.js';
 import { disposeScene } from './world.js';
 
 const ASSETS = {
@@ -29,13 +31,12 @@ export const MARKER_COLORS = {
 // The checkpoint remains on the original road. The signs sit on the sidewalks
 // at that junction, clear of traffic, existing corner poles and building lots.
 function sidewalkPosition(target, missionId, kind, opposite = false) {
-  const blockX = Math.round(target.x / WORLD.spacing) * WORLD.spacing;
-  const blockZ = Math.round(target.z / WORLD.spacing) * WORLD.spacing;
+  const node = nearestJunction(NETWORK, target.x, target.z, { rim: true });
   const xSide = opposite || (missionId === 'delivery' && kind === 'dropoff') ? -1 : 1;
   const zSide = opposite || (missionId === 'delivery' && kind === 'pickup') ? -1 : 1;
   return new THREE.Vector3(
-    blockX + xSide * (WORLD.roadWidth / 2 + 8), .34,
-    blockZ + zSide * (WORLD.roadWidth / 2 + 5),
+    node.x + xSide * (halfWidthAt(node, 'x') + 8), .34,
+    node.z + zSide * (halfWidthAt(node, 'z') + 5),
   );
 }
 

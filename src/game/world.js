@@ -1,12 +1,18 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { seededRandom } from './rules.js';
-import { WORLD } from './data.js';
+import { NETWORK, BLOCKS, BLOCK_NOTES } from './roads.js';
+import { halfWidthAt } from './roadNetwork.js';
 import { createWorldRemaster } from './worldRemaster.js';
 
 const boxGeo = new THREE.BoxGeometry(1, 1, 1);
 const cylinderGeo = new THREE.CylinderGeometry(1, 1, 1, 9);
 const temp = new THREE.Object3D();
+
+// Paint is a street-class property; narrower streets receive their own rules in Phase 1.
+const ROAD_PAINT = {
+  blvd: { step: 12, center: .19, edge: 8 },
+};
 
 export class Batcher {
   constructor(chunked = false) { this.items = new Map(); this.chunked = chunked; }
@@ -151,6 +157,12 @@ export function createWorld(scene, onRemasterChange) {
   let batch = mainBatch;
   const group = new THREE.Group(); group.name = 'Port Morrow'; scene.add(group);
   const remaster = createWorldRemaster(group, onRemasterChange);
+  const placements = [];
+  // Keep a record of every placement without changing the asset loading path.
+  function place(path, at) {
+    placements.push([path, at]);
+    remaster.add(path, at);
+  }
   // Keep the old procedural geometry in separate batches so a GLB can replace
   // one kind of prop independently, without rebuilding the streets.
   function fallback(path, build) {
@@ -204,32 +216,45 @@ export function createWorld(scene, onRemasterChange) {
   });
 
   batch.box(ground, 0, -.17, 0, 1310, .3, 1360);
-  // A continuous grid of roads, with paint modeled above the asphalt to avoid z-fighting.
-  for (let road = -5; road <= 5; road++) {
-    const p = road * WORLD.spacing;
-    for (let dir = 0; dir < 2; dir++) {
-      for (let j = -50; j <= 50; j++) {
-        const along = j * 12;
-        if (Math.abs(along - Math.round(along / 120) * 120) < 20) continue;
-        if (dir === 0) {
-          batch.box(yellow, p - .19, .012, along, .12, .015, 12);
-          batch.box(yellow, p + .19, .012, along, .12, .015, 12);
-          batch.box(white, p - 8, .015, along, .13, .017, 5);
-          batch.box(white, p + 8, .015, along, .13, .017, 5);
+  // Road paint is modeled above the asphalt to avoid z-fighting.
+  // Keep the old coordinate ordering (north–south before east–west) to preserve batching.
+  const coordinates = [...new Set(NETWORK.pieces.map(piece => piece.c))].sort((a, b) => a - b);
+  for (const c of coordinates) {
+    const pieces = NETWORK.pieces.filter(piece => piece.c === c)
+      .sort((a, b) => a.axis.localeCompare(b.axis) || a.a - b.a);
+    for (const piece of pieces) {
+      const paint = ROAD_PAINT[piece.road.cls];
+      if (!paint) continue;
+      const ns = piece.axis === 'x';
+      const other = ns ? 'z' : 'x';
+      const step = paint.step;
+      for (let j = Math.ceil(piece.a / step); j <= Math.floor(piece.b / step); j++) {
+        const along = j * step;
+        const inCrossing = piece.nodes.some(node => node.junction &&
+          Math.abs(along - (ns ? node.z : node.x)) < halfWidthAt(node, other) + 3);
+        if (inCrossing) continue;
+        if (ns) {
+          batch.box(yellow, c - paint.center, .012, along, .12, .015, step);
+          batch.box(yellow, c + paint.center, .012, along, .12, .015, step);
+          batch.box(white, c - paint.edge, .015, along, .13, .017, 5);
+          batch.box(white, c + paint.edge, .015, along, .13, .017, 5);
         } else {
-          batch.box(yellow, along, .012, p - .19, 12, .015, .12);
-          batch.box(yellow, along, .012, p + .19, 12, .015, .12);
-          batch.box(white, along, .015, p - 8, 5, .017, .13);
-          batch.box(white, along, .015, p + 8, 5, .017, .13);
+          batch.box(yellow, along, .012, c - paint.center, step, .015, .12);
+          batch.box(yellow, along, .012, c + paint.center, step, .015, .12);
+          batch.box(white, along, .015, c - paint.edge, 5, .017, .13);
+          batch.box(white, along, .015, c + paint.edge, 5, .017, .13);
         }
       }
     }
-    for (let r = -5; r <= 5; r++) {
-      const z = r * 120;
-      for (let k = -6; k <= 6; k++) {
+    for (const node of NETWORK.nodes.filter(node => node.junction && node.x === c).sort((a, b) => a.z - b.z)) {
+      const halfX = halfWidthAt(node, 'x'), halfZ = halfWidthAt(node, 'z');
+      const nX = Math.floor((halfX - 3) / 2.3), nZ = Math.floor((halfZ - 3) / 2.3);
+      const count = Math.max(nX, nZ);
+      // As in the original city, both sides are painted even at rim junctions.
+      for (let k = -count; k <= count; k++) {
         for (const side of [-1, 1]) {
-          batch.box(white, p + k * 2.3, .018, z + side * 18.5, 1.2, .016, 3.5);
-          batch.box(white, p + side * 18.5, .018, z + k * 2.3, 3.5, .016, 1.2);
+          if (Math.abs(k) <= nX) batch.box(white, node.x + k * 2.3, .018, node.z + side * (halfZ + 1.5), 1.2, .016, 3.5);
+          if (Math.abs(k) <= nZ) batch.box(white, node.x + side * (halfX + 1.5), .018, node.z + k * 2.3, 3.5, .016, 1.2);
         }
       }
     }
@@ -251,7 +276,7 @@ export function createWorld(scene, onRemasterChange) {
       batch.add(leafGeo, leaf, x + tilt * h * .5, h, z, 1, 1, 1, 0, yaw);
       batch.add(new THREE.ConeGeometry(.42, 1.4, 7), bark, x, h - .4, z);
     });
-    remaster.add(path, { x, y: .34, z, yaw, height: h });
+    place(path, { x, y: .34, z, yaw, height: h });
   }
 
   function building(x, z, w, d, h, type, signText) {
@@ -309,7 +334,7 @@ export function createWorld(scene, onRemasterChange) {
       batch.box(metal, x + dx / 2, 9.5, z + dz / 2, 2.2, .11, .13, -rot);
       batch.box(stone, x + dx, 9.45, z + dz, 1.05, .18, .45, -rot);
     });
-    remaster.add(path, { x, y: .34, z, yaw: -rot, height: 8 });
+    place(path, { x, y: .34, z, yaw: -rot, height: 8 });
     lamps.push({ x: x + dx, z: z + dz });
   }
 
@@ -323,23 +348,33 @@ export function createWorld(scene, onRemasterChange) {
     ['-300/-300', { path: 'tram/mail_sorting_office', yaw: -Math.PI / 2, name: '우편 분류소' }],
   ]);
   const market = new Set(['60/180', '-60/180', '60/60', '-60/60']);
-  for (let bx = -5; bx < 5; bx++) for (let bz = -5; bz < 5; bz++) {
-    const x = bx * 120 + 60, z = bz * 120 + 60;
-    const harborCorner = x === -420 && z === 60;
-    if (harborCorner) {
-      const curbGeo = harborCornerGeometry(85.7 / 2, .24);
-      const sidewalkGeo = harborCornerGeometry(84.8 / 2, .22);
+  function pad(x, z, w, d) {
+    if (w > .3 && d > .3) batch.box(curb, x, .1, z, w - .3, .24, d - .3);
+    if (w <= 1.2 || d <= 1.2) return;
+    const sidewalkGeo = new THREE.BoxGeometry(w - 1.2, .22, d - 1.2);
+    const uv = sidewalkGeo.attributes.uv;
+    const repeatX = 22 * (w - 1.2) / 84.8, repeatZ = 22 * (d - 1.2) / 84.8;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * repeatX, uv.getY(i) * repeatZ);
+    batch.add(sidewalkGeo, sidewalk, x, .21, z);
+    sidewalkGeo.dispose();
+  }
+  for (const block of BLOCKS) {
+    const { cx: x, cz: z, col: bx, row: bz, w: width, d: depth } = block;
+    const harborCorner = BLOCK_NOTES[x + '/' + z]?.pad === 'harborCorner';
+    if (harborCorner && block.standard) {
+      const curbGeo = harborCornerGeometry((width - .3) / 2, .24);
+      const sidewalkGeo = harborCornerGeometry((width - 1.2) / 2, .22);
       batch.add(curbGeo, curb, x, .1, z);
       batch.add(sidewalkGeo, sidewalk, x, .21, z);
       curbGeo.dispose();
       sidewalkGeo.dispose();
+    } else if (block.rectangular) {
+      pad(x, z, width, depth);
     } else {
-      batch.box(curb, x, .1, z, 85.7, .24, 85.7);
-      const sidewalkGeo = new THREE.BoxGeometry(84.8, .22, 84.8);
-      const uv = sidewalkGeo.attributes.uv;
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 22, uv.getY(i) * 22);
-      batch.add(sidewalkGeo, sidewalk, x, .21, z);
+      // Until the plot rules arrive, don't cover an L-shaped block's roads with a bounding box.
+      for (const cell of block.cells) pad((cell.x0 + cell.x1) / 2, (cell.z0 + cell.z1) / 2, cell.x1 - cell.x0, cell.z1 - cell.z0);
     }
+    if (!block.standard) continue;
     const park = (bx === -3 && bz === 0) || (bx === 1 && bz === 1) || (bx === -1 && bz === -3);
     if (park) {
       batch.box(grass, x, .34, z, 69, .1, 69);
@@ -367,13 +402,13 @@ export function createWorld(scene, onRemasterChange) {
       };
       if (landmark) {
         fallback(landmark.path, originalBuilding);
-        remaster.add(landmark.path, { x, y: .34, z, yaw: landmark.yaw, fit: { width: w + 1, depth: d + 1 } });
+        place(landmark.path, { x, y: .34, z, yaw: landmark.yaw, fit: { width: w + 1, depth: d + 1 } });
         // Newspaper stacks are visibly outside the loading door but inside
         // the building's sidewalk, away from the checkpoint and travel lanes.
         if (landmark.path.startsWith('waterfront')) {
           const apronX = x + Math.sign(Math.sin(landmark.yaw)) * (w / 2 + 2);
           for (let i = 0; i < 6; i++) {
-            remaster.add('cargo/press_parcel_street', {
+            place('cargo/press_parcel_street', {
               x: apronX + (i % 2) * .85, y: .34 + Math.floor(i / 4) * .27, z: z + 8 + (i % 4) * 1.1,
               yaw: landmark.yaw + (i % 3 - 1) * .12, scale: 1.6,
             });
@@ -385,7 +420,7 @@ export function createWorld(scene, onRemasterChange) {
         // Four occupied storefronts subdivide each existing large city lot.
         // Their model widths fill the lot so the collision/map footprint stays aligned.
         for (const dx of [-1, 1]) for (const dz of [-1, 1]) {
-          remaster.add(path, { x: x + dx * w / 4, y: .34, z: z + dz * d / 4,
+          place(path, { x: x + dx * w / 4, y: .34, z: z + dz * d / 4,
             yaw: dx * Math.PI / 2, fit: { width: w / 2 + .35, depth: d / 2 + .35 } });
         }
       } else {
@@ -420,7 +455,7 @@ export function createWorld(scene, onRemasterChange) {
           batch.add(signalGeometry, signalMaterials[c], lx - 11, 7.35 - c * .54, lz + .26);
         }
       });
-      remaster.add(path, { x: lx, y: .34, z: lz, yaw: Math.PI, stretch: [2.65, 1.16, 1.16] });
+      place(path, { x: lx, y: .34, z: lz, yaw: Math.PI, stretch: [2.65, 1.16, 1.16] });
     }
   }
 
@@ -428,7 +463,7 @@ export function createWorld(scene, onRemasterChange) {
   batch.box(sand, -642, -.14, 0, 88, .12, 1800);
   // The crane sits on the coastal apron beyond the playable western edge,
   // preserving the existing travel limits and creating a distant port landmark.
-  remaster.add('waterfront/harbor_crane', { x: -626, y: -.02, z: -20, yaw: Math.PI / 2, scale: 2.8 });
+  place('waterfront/harbor_crane', { x: -626, y: -.02, z: -20, yaw: Math.PI / 2, scale: 2.8 });
   const oceanMat = new THREE.ShaderMaterial({
     uniforms: { time: { value: 0 }, color: { value: new THREE.Color('#6d9eaa') } },
     vertexShader: `varying vec3 vWorld; void main(){ vec4 p=modelMatrix*vec4(position,1.);vWorld=p.xyz;gl_Position=projectionMatrix*viewMatrix*p; }`,
@@ -472,7 +507,7 @@ export function createWorld(scene, onRemasterChange) {
   sky.renderOrder = -1; scene.add(sky);
   leafGeo.dispose();
   const remasterReady = remaster.load();
-  return { group, colliders, mapBuildings, sky, ocean, lamps, trafficSignals, remasterReady,
+  return { group, colliders, mapBuildings, sky, ocean, lamps, trafficSignals, placements, remasterReady,
     disposeRemaster: remaster.dispose, materials: { glassFacade, sandFacade, paleFacade } };
 }
 
