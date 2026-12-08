@@ -82,7 +82,10 @@ export function GaragePanel({ save, hud, engine, onClose }) {
 
 export function MapPanel({ hud, engine, onClose, onMissions }) {
   const canvas = useRef(null); const [zoom, setZoom] = useState(1);
-  useEffect(() => { drawMap(canvas.current, hud, engine?.world.mapBuildings, { expanded: true, zoom }); }, [hud, engine, zoom]);
+  const candidate = engine?.mapProfile?.id === 'a';
+  useEffect(() => {
+    drawMap(canvas.current, hud, engine?.world?.mapBuildings, { expanded: true, zoom, profile: engine?.mapProfile });
+  }, [hud, engine, zoom]);
   const waypoint = event => {
     const rect = canvas.current.getBoundingClientRect();
     const fit = getComputedStyle(canvas.current).objectFit;
@@ -93,12 +96,12 @@ export function MapPanel({ hud, engine, onClose, onMissions }) {
     const scale = 640 / 1290 * zoom;
     engine?.setWaypoint((x - 450) / scale, (y - 320) / scale);
   };
-  return <PanelFrame eyebrow="포트 모로 / 안쪽 항구" title="도시를 누벼 보세요" onClose={onClose} className="map-panel" actions={<span className="map-status"><span className="status-dot" /> 실시간 지도</span>}>
+  return <PanelFrame eyebrow="포트 모로 / 안쪽 항구" title="도시를 누벼 보세요" onClose={onClose} className="map-panel" actions={<span className="map-status"><span className="status-dot" /> {candidate ? '후보 A 지도' : '실시간 지도'}</span>}>
     <div className="full-map-layout"><div className="full-map"><canvas ref={canvas} width="900" height="640" onClick={waypoint} aria-label="도시 지도. 거리를 눌러 목적지를 정하세요." /><span className="full-map-north">북 <span>↑</span></span><div className="map-zoom"><button onClick={() => setZoom(z => Math.min(2, z + .25))} aria-label="지도 확대"><Plus size={17} /></button><button onClick={() => setZoom(z => Math.max(.75, z - .25))} aria-label="지도 축소"><Minus size={17} /></button><button onClick={() => setZoom(1)} aria-label="지도 확대 및 축소 초기화"><Crosshair size={17} /></button></div><div className="map-coordinates">{Math.abs(hud.position.x).toFixed(2)}° {hud.position.x > 0 ? '동' : '서'}<span>/</span>{Math.abs(hud.position.z).toFixed(2)}° {hud.position.z > 0 ? '남' : '북'}</div></div>
-      <aside className="map-sidebar"><span className="eyebrow">현재 위치</span><h3>{hud.district.name.toLowerCase()}</h3><p>{hud.district.street}</p><div className="map-location-line"><MapPin size={17} /><span>{hud.target ? `목적지까지 ${hud.targetDistance}m` : '목적지를 선택하지 않았습니다'}</span></div><p className="map-help">지도에서 거리를 눌러 경로를 만들거나 아래에서 목적지를 고르세요.</p>
+      <aside className="map-sidebar"><span className="eyebrow">현재 위치</span><h3>{hud.district.name.toLowerCase()}</h3><p>{hud.district.street}</p><div className="map-location-line"><MapPin size={17} /><span>{hud.target ? (candidate && hud.routeUnavailable ? '연결 경로를 찾을 수 없습니다' : `목적지까지 ${hud.targetDistance}m`) : '목적지를 선택하지 않았습니다'}</span></div><p className="map-help">{candidate ? '후보 A 미리보기 · 굵은 대로부터 좁은 골목까지 폭에 맞춰 표시됩니다. 초록색 샛길은 걸어서 이동할 때만 이용할 수 있습니다.' : '지도에서 거리를 눌러 경로를 만들거나 아래에서 목적지를 고르세요.'}</p>
         <div className="location-list">{[['중심가', 6, -120, Buildings], ['스핀들 부두', -474, 0, Sun], ['종공 언덕', -234, -360, Diamond], ['인쇄공장 거리', 246, 120, PaintBrush]].map(([name, x, z, Icon]) => <button key={name} onClick={() => engine?.setWaypoint(x, z)}><Icon size={18} /><span>{name}</span><ArrowUpRight size={15} /></button>)}</div>
         {hud.target && !hud.mission && <button className="text-button" onClick={() => engine?.clearWaypoint()}><X size={14} /> 목적지 지우기</button>}
-        <button className="secondary-button w-full map-jobs-button" onClick={onMissions}><Briefcase size={17} /> 심부름 찾기 <ArrowRight size={16} /></button><div className="map-legend"><span><i className="legend-player" /> 나</span><span><i className="legend-job" /> 심부름</span><span><i className="legend-route" /> 경로</span>{hud.delivery?.shortcutRoute?.length > 1 && <span><i className="legend-shortcut" /> 지름길</span>}</div>
+        <button className="secondary-button w-full map-jobs-button" onClick={onMissions}><Briefcase size={17} /> 심부름 찾기 <ArrowRight size={16} /></button><div className="map-legend" style={candidate ? { flexWrap: 'wrap', justifyContent: 'flex-start', rowGap: 7 } : undefined}><span><i className="legend-player" /> 나</span><span><i className="legend-job" /> 심부름</span><span><i className="legend-route" style={candidate && hud.onFoot ? { background: '#28695b', borderTop: '2px dashed #b5cbb8' } : undefined} /> {candidate && hud.onFoot ? '도보 경로' : '경로'}</span>{candidate && <><span><i className="legend-route" style={{ background: '#618576', borderTop: '2px dashed #b5cbb8' }} /> 도보 전용 샛길</span><span><i className="legend-job" style={{ background: '#d4b99a', transform: 'none' }} /> 광장·회차 마당</span></>}{hud.delivery?.shortcutRoute?.length > 1 && <span><i className="legend-shortcut" /> 지름길</span>}</div>
       </aside>
     </div>
     <div className="panel-footer"><span><MapPin size={13} /> 거리를 눌러 목적지 설정</span><span><Key>M</Key> 도시로 돌아가기</span></div>

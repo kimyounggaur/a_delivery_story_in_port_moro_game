@@ -63,9 +63,9 @@ export const DEFAULT_SAVE = {
   completed: [], bestTimes: {}, distance: 0, settings: { volume: 0.45, music: 0.32, quality: 'balanced', time: 'golden', sensitivity: 1, reducedMotion: false },
 };
 
-export function readSave() {
+export function readSave(storageKey = SAVE_KEY) {
   try {
-    const raw = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+    const raw = JSON.parse(localStorage.getItem(storageKey) || 'null');
     if (!raw || typeof raw !== 'object') return structuredClone(DEFAULT_SAVE);
     const settings = raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
     const settingsNumber = (key, fallback, min, max) => Number.isFinite(settings[key]) ? Math.min(max, Math.max(min, settings[key])) : fallback;
@@ -90,8 +90,8 @@ export function readSave() {
   } catch { return structuredClone(DEFAULT_SAVE); }
 }
 
-export function writeSave(save) {
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); return true; } catch { return false; }
+export function writeSave(save, storageKey = SAVE_KEY) {
+  try { localStorage.setItem(storageKey, JSON.stringify(save)); return true; } catch { return false; }
 }
 
 export const money = value => Math.round(value).toLocaleString('ko-KR') + '원';

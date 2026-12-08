@@ -15,36 +15,137 @@ function mapLine(ctx, axis, c, a, b) {
   else { ctx.moveTo(a, c); ctx.lineTo(b, c); }
 }
 
+// The candidate plan is intentionally isolated from the historical map. Draw
+// its authoritative paved rectangles, not a second, guessed-width road grid.
+const candidatePalette = {
+  blvd: '#fff1d7', street: '#faeed7', lane: '#f1e7d3', alley: '#e8e0d0',
+  foot: '#b5cbb8',
+};
+const candidatePlans = new WeakMap();
+const normalizeRect = r => ({
+  ...r,
+  x0: r.x0 ?? r.x - r.w / 2, z0: r.z0 ?? r.z - r.d / 2,
+  x1: r.x1 ?? r.x + r.w / 2, z1: r.z1 ?? r.z + r.d / 2,
+});
+const finiteRect = r => Number.isFinite(r.x0) && Number.isFinite(r.z0) &&
+  Number.isFinite(r.x1) && Number.isFinite(r.z1) && r.x1 > r.x0 && r.z1 > r.z0;
+const paintRect = (ctx, r, margin = 0) =>
+  ctx.fillRect(r.x0 - margin, r.z0 - margin, r.x1 - r.x0 + margin * 2, r.z1 - r.z0 + margin * 2);
+
+// Reduce the cell decomposition to horizontal runs when possible; map paints
+// may run several times per second. Retain every non-rectangular indentation.
+function blockRuns(blocks) {
+  const runs = [];
+  for (const block of blocks || []) {
+    const rows = new Map();
+    for (const c of block.cells || [block]) {
+      const r = normalizeRect(c);
+      if (!finiteRect(r)) continue;
+      const key = r.z0 + ':' + r.z1;
+      if (!rows.has(key)) rows.set(key, []);
+      rows.get(key).push(r);
+    }
+    for (const row of rows.values()) {
+      row.sort((a, b) => a.x0 - b.x0);
+      let run = null;
+      for (const r of row) {
+        if (run && r.x0 <= run.x1 + 1e-6) run.x1 = Math.max(run.x1, r.x1);
+        else { if (run) runs.push(run); run = { ...r }; }
+      }
+      if (run) runs.push(run);
+    }
+  }
+  return runs;
+}
+
+function candidateMapLayout(profile) {
+  if (candidatePlans.has(profile)) return candidatePlans.get(profile);
+  const roadRects = (profile.roadRects || []).map(normalizeRect).filter(finiteRect);
+  const plazas = (profile.plazas || []).map(normalizeRect).filter(finiteRect);
+  const turnarounds = (profile.turnarounds || []).map(normalizeRect).filter(finiteRect);
+  const pieces = profile.surfaceNetwork?.pieces || profile.walkNetwork?.pieces || profile.network?.pieces || [];
+  const named = new Map();
+  for (const p of pieces) {
+    const name = p.road?.name;
+    if (name && ['blvd', 'street'].includes(p.road?.cls) && (!named.has(name) || p.b - p.a > named.get(name).b - named.get(name).a)) named.set(name, p);
+  }
+  const plan = { roads: roadRects, plazas, turnarounds, blocks: blockRuns(profile.blocks), pieces, named };
+  candidatePlans.set(profile, plan);
+  return plan;
+}
+
+function candidateMapGround(ctx, profile, visible, scale) {
+  const plan = candidateMapLayout(profile);
+  ctx.fillStyle = '#dfccb7';
+  for (const r of plan.blocks) if (visible(r)) paintRect(ctx, r);
+  // Outline first, then fill all surfaces so connected streets do not show
+  // spurious seams at intersections.
+  ctx.fillStyle = '#ad9582';
+  for (const r of plan.roads) if (visible(r)) paintRect(ctx, r, .65);
+  for (const cls of ['blvd', 'street', 'lane', 'alley', 'foot']) {
+    ctx.fillStyle = candidatePalette[cls];
+    for (const r of plan.roads) if ((r.cls || r.road?.cls) === cls && visible(r)) paintRect(ctx, r);
+  }
+  for (const group of [plan.turnarounds, plan.plazas]) {
+    ctx.fillStyle = group === plan.turnarounds ? '#f2e7d1' : '#d4b99a';
+    for (const r of group) if (visible(r)) paintRect(ctx, r);
+  }
+  // Fine, scale-independent dashed centre marks distinguish walking-only routes
+  // from the narrower car-accessible alleys on both map sizes.
+  ctx.save();
+  ctx.strokeStyle = '#618576';
+  ctx.lineWidth = .9 / scale;
+  ctx.setLineDash([2.5 / scale, 3 / scale]);
+  for (const p of plan.pieces) if (p.road?.cls === 'foot') {
+    const r = p.axis === 'x'
+      ? { x0: p.c - p.width / 2, x1: p.c + p.width / 2, z0: p.a, z1: p.b }
+      : { x0: p.a, x1: p.b, z0: p.c - p.width / 2, z1: p.c + p.width / 2 };
+    if (visible(r)) {
+      ctx.beginPath(); mapLine(ctx, p.axis, p.c, p.a, p.b); ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 export function drawMap(canvas, hud, buildings = [], options = {}) {
   if (!canvas || !hud) return;
-  const { expanded = false, zoom = 1 } = options;
+  const { expanded = false, zoom = 1, profile } = options;
+  const candidate = profile?.id === 'a';
   const ctx = canvas.getContext('2d');
   const { width: w, height: h } = canvas;
   ctx.clearRect(0, 0, w, h); ctx.fillStyle = '#e5dac7'; ctx.fillRect(0, 0, w, h);
   const scale = expanded ? Math.min(w, h) / 1290 * zoom : .64;
   const cx = expanded ? 0 : hud.position.x, cz = expanded ? 0 : hud.position.z - 65;
   const point = (x, z) => [w / 2 + (x - cx) * scale, h / 2 + (z - cz) * scale];
+  const visible = r => expanded || (
+    r.x1 >= cx - w / 2 / scale - 2 && r.x0 <= cx + w / 2 / scale + 2 &&
+    r.z1 >= cz - h / 2 / scale - 2 && r.z0 <= cz + h / 2 / scale + 2
+  );
   ctx.save(); ctx.translate(w / 2, h / 2); ctx.scale(scale, scale); ctx.translate(-cx, -cz);
   ctx.fillStyle = '#8fb8cd'; ctx.fillRect(-1600, -1600, 980, 3200);
   ctx.fillStyle = '#ddbea0'; ctx.fillRect(-651, -660, 44, 1320);
-  ctx.strokeStyle = '#fbf0dc';
-  for (const p of mapPieces) {
-    const [a, b] = mapEnds(p);
-    ctx.lineWidth = (expanded ? 25 : 24) * p.width / 34;
-    ctx.beginPath();
-    mapLine(ctx, p.axis, p.c, a, b);
-    ctx.stroke();
-  }
-  ctx.strokeStyle = '#be9784'; ctx.lineWidth = 1.1;
-  for (const p of mapPieces) {
-    const [a, b] = mapEnds(p);
-    const inset = 12 * p.width / 34;
-    ctx.beginPath();
-    mapLine(ctx, p.axis, p.c - inset, a, b);
-    mapLine(ctx, p.axis, p.c + inset, a, b);
-    ctx.stroke();
+  if (candidate) candidateMapGround(ctx, profile, visible, scale);
+  else {
+    ctx.strokeStyle = '#fbf0dc';
+    for (const p of mapPieces) {
+      const [a, b] = mapEnds(p);
+      ctx.lineWidth = (expanded ? 25 : 24) * p.width / 34;
+      ctx.beginPath();
+      mapLine(ctx, p.axis, p.c, a, b);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#be9784'; ctx.lineWidth = 1.1;
+    for (const p of mapPieces) {
+      const [a, b] = mapEnds(p);
+      const inset = 12 * p.width / 34;
+      ctx.beginPath();
+      mapLine(ctx, p.axis, p.c - inset, a, b);
+      mapLine(ctx, p.axis, p.c + inset, a, b);
+      ctx.stroke();
+    }
   }
   for (const b of buildings) {
+    if (candidate && !visible(normalizeRect(b))) continue;
     ctx.fillStyle = b.park ? '#d9bfc3' : '#c99176';
     ctx.fillRect(b.x - b.w / 2, b.z - b.d / 2, b.w, b.d);
     if (!b.park) { ctx.strokeStyle = '#945542'; ctx.lineWidth = 1.4; ctx.strokeRect(b.x - b.w / 2, b.z - b.d / 2, b.w, b.d); }
@@ -52,7 +153,10 @@ export function drawMap(canvas, hud, buildings = [], options = {}) {
   if (hud.route?.length > 1) {
     ctx.beginPath(); hud.route.forEach((p, i) => i ? ctx.lineTo(p.x, p.z) : ctx.moveTo(p.x, p.z));
     ctx.strokeStyle = '#f8ebcf'; ctx.lineWidth = 10 / scale; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke();
-    ctx.strokeStyle = '#c45a43'; ctx.lineWidth = expanded ? 3.5 / scale : 3.7 / scale; ctx.stroke();
+    ctx.strokeStyle = candidate && hud.onFoot ? '#28695b' : '#c45a43';
+    ctx.lineWidth = expanded ? 3.5 / scale : 3.7 / scale;
+    if (candidate && hud.onFoot) { ctx.save(); ctx.setLineDash([4 / scale, 3 / scale]); ctx.stroke(); ctx.restore(); }
+    else ctx.stroke();
   }
   if (hud.delivery?.shortcutRoute?.length > 1) {
     ctx.save();
@@ -68,6 +172,18 @@ export function drawMap(canvas, hud, buildings = [], options = {}) {
   if (expanded) {
     const label = (text, x, z) => { const [px, pz] = point(x, z); ctx.font = '600 11px Moro Sans, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#543d42'; ctx.fillText(text, px, pz); };
     label('종공 언덕', -55, -485); label('시계시장', -80, -40); label('인쇄공장 거리', 345, 75); label('가마공장', 65, 475);
+    if (candidate && zoom >= 1.25) {
+      for (const [name, piece] of candidateMapLayout(profile).named) {
+        if (piece.b - piece.a < 36) continue;
+        const mid = (piece.a + piece.b) / 2;
+        const [px, py] = point(piece.axis === 'x' ? piece.c : mid, piece.axis === 'x' ? mid : piece.c);
+        if (px < 25 || py < 15 || px > w - 25 || py > h - 15) continue;
+        ctx.save(); ctx.translate(px, py);
+        if (piece.axis === 'x') ctx.rotate(-Math.PI / 2);
+        ctx.font = '500 9px Moro Sans, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#76594d';
+        ctx.fillText(name, 0, -3); ctx.restore();
+      }
+    }
     const beach = point(-704, 15); ctx.save(); ctx.translate(beach[0], beach[1]); ctx.rotate(-Math.PI / 2); ctx.font = '500 11px Moro Sans'; ctx.fillStyle = '#325874'; ctx.textAlign = 'center'; ctx.fillText('모로 해협', 0, 0); ctx.restore();
   }
   for (const m of MISSIONS) {

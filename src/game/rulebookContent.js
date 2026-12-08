@@ -274,3 +274,11 @@ export const RULEBOOK_SECTIONS = [
     ],
   },
 ];
+
+
+// Candidate A is an opt-in trial map. The classic handbook remains unchanged.
+export const CANDIDATE_DISTRICT_DETAILS = [
+  '후보 A 직교 변주: 대로 34m, 로 24m, 길 12m, 차량 골목 7m, 보행 샛길 4m. 지도에서 도로의 굵기와 도보 전용 표시를 구별하세요.',
+  '막다른 골목의 회차 마당에서는 천천히 방향을 바꾸세요. 샛길은 차에서 내려 걸어서 이용하며, 블루스 12마디 경로와 기존 심부름 좌표는 그대로 유지됩니다.',
+  '검증용 후보 A의 진행 기록은 기존 포트 모로와 별도로 저장됩니다. 기존 지도를 이용하려면 주소에서 map=a를 제거하고 다시 접속하세요.',
+];

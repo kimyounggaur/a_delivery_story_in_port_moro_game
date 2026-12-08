@@ -13,14 +13,28 @@
 const EPS = 1e-6;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
-export function buildNetwork(roads, classes) {
-  const pieces = [];
+export function buildNetwork(roads, classes, options) {
+  // Omitted options deliberately preserve every Phase-0 traversal/order rule.
+  // Candidate A opts in to collinear joins and the separately modelled walking/surface graphs.
+  const enhanced = options !== undefined;
+  const mode = options?.mode ?? 'drive';
+  if (!['drive', 'walk', 'surface'].includes(mode)) throw new Error(`unknown network mode: ${mode}`);
+  const pieces = [], ids = enhanced ? new Set() : null;
   for (const road of roads) {
+    if (enhanced) {
+      if (typeof road.id !== 'string' || !road.id || ids.has(road.id)) throw new Error(`road ${road.id}: duplicate or invalid ID`);
+      if (!Array.isArray(road.pts) || road.pts.length < 2) throw new Error(`road ${road.id}: at least two points are required`);
+      ids.add(road.id);
+    }
     const cls = classes[road.cls];
     if (!cls) throw new Error(`road ${road.id}: unknown class ${road.cls}`);
-    if (!cls.drive) continue;                                   // walk-only lanes are not part of the driving network
+    if (enhanced && !(Number.isFinite(cls.width) && cls.width > 0)) throw new Error(`road ${road.id}: invalid width`);
+    if (mode === 'drive' && !cls.drive) continue;                // preserve vehicle-only graph
     for (let i = 0; i + 1 < road.pts.length; i++) {
       const [ax, az] = road.pts[i], [bx, bz] = road.pts[i + 1];
+      if (enhanced && (![ax, az, bx, bz].every(Number.isFinite) || Math.hypot(ax - bx, az - bz) < EPS)) {
+        throw new Error(`road ${road.id}: invalid or zero-length segment`);
+      }
       const piece = { road, width: cls.width, lane: cls.lane };
       if (Math.abs(ax - bx) < EPS) pieces.push({ ...piece, axis: 'x', c: ax, a: Math.min(az, bz), b: Math.max(az, bz) });
       else if (Math.abs(az - bz) < EPS) pieces.push({ ...piece, axis: 'z', c: az, a: Math.min(ax, bx), b: Math.max(ax, bx) });
@@ -42,18 +56,45 @@ export function buildNetwork(roads, classes) {
       if (q.c >= p.a - EPS && q.c <= p.b + EPS && p.c >= q.a - EPS && p.c <= q.b + EPS) { stops[i].add(q.c); stops[j].add(p.c); }
     });
   });
+  if (enhanced) {
+    // Split collinear intervals at all overlapping endpoints, including an endpoint
+    // in the middle of another road. Merely sharing an axis is not connectivity.
+    for (let i = 0; i < pieces.length; i++) for (let j = i + 1; j < pieces.length; j++) {
+      const p = pieces[i], q = pieces[j];
+      if (p.axis !== q.axis || Math.abs(p.c - q.c) >= EPS || Math.min(p.b, q.b) < Math.max(p.a, q.a) - EPS) continue;
+      for (const t of [p.a, p.b]) if (t >= q.a && t <= q.b) stops[j].add(t);
+      for (const t of [q.a, q.b]) if (t >= p.a && t <= p.b) stops[i].add(t);
+    }
+  }
+  // One connection per direction and pair. Overlap in authored road entries can
+  // describe a class transition, but must never inflate a node's degree.
+  const prefer = (p, q) => p.width > q.width || (p.width === q.width && p.road.id < q.road.id);
+  const connect = (u, v, p, length) => {
+    if (enhanced) {
+      const existing = u.edges.find(e => e.to === v && e.axis === p.axis);
+      if (existing) {
+        if (prefer(p, existing.piece)) {
+          existing.piece = p;
+          v.edges.find(e => e.to === u && e.axis === p.axis).piece = p;
+        }
+        return;
+      }
+    }
+    u.edges.push({ to: v, axis: p.axis, length, piece: p });
+    v.edges.push({ to: u, axis: p.axis, length, piece: p });
+  };
   pieces.forEach((p, i) => {
     const along = [...stops[i]].sort((u, v) => u - v);
     p.nodes = along.map(t => (p.axis === 'x' ? nodeAt(p.c, t) : nodeAt(t, p.c)));
     if (p.road.rim) for (const node of p.nodes) node.rim = true;   // anything on the rim road counts as the map's edge
     for (let k = 0; k + 1 < along.length; k++) {
       const u = p.nodes[k], v = p.nodes[k + 1], length = along[k + 1] - along[k];
-      u.edges.push({ to: v, axis: p.axis, length, piece: p });
-      v.edges.push({ to: u, axis: p.axis, length, piece: p });
+      connect(u, v, p, length);
     }
   });
   for (const node of nodes.values()) node.junction = node.edges.some(e => e.axis === 'x') && node.edges.some(e => e.axis === 'z');
-  return { pieces, nodes: [...nodes.values()] };
+  const result = { pieces, nodes: [...nodes.values()] };
+  return enhanced ? { ...result, mode } : result;
 }
 
 // Half the width of the widest road running along `axis` through a node (0 when there is none).
@@ -153,8 +194,12 @@ export function roadRects(net) {
 
 // The land between the roads: everything inside `bounds` that no road covers, grouped into connected blocks and
 // listed west to east, then north to south. `cells` are the rectangles a block is made of.
-export function blocksOf(net, bounds) {
-  const rects = roadRects(net);
+export function blocksOf(net, bounds, extraRects = []) {
+  return blocksFromRects([...roadRects(net), ...extraRects], bounds);
+}
+
+// Reserve turn yards, plazas and other authored paving when subdividing lots.
+export function blocksFromRects(rects, bounds) {
   const cuts = (values, lo, hi) => [...new Set(values.filter(v => v > lo && v < hi).concat([lo, hi]).map(v => Math.round(v * 1000) / 1000))].sort((a, b) => a - b);
   const xs = cuts(rects.flatMap(r => [r.x0, r.x1]), bounds.x0, bounds.x1), zs = cuts(rects.flatMap(r => [r.z0, r.z1]), bounds.z0, bounds.z1);
   const nx = xs.length - 1, nz = zs.length - 1, paved = new Uint8Array(nx * nz), seen = new Uint8Array(nx * nz);

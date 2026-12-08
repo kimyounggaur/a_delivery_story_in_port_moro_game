@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ArrowRight, Briefcase, CarProfile, Check, CheckCircle, Compass, FlagCheckered, GameController, GearSix, Heart, Keyboard, MapPin, MusicNotes, Pause, Play, Plus, Radio, Shield, SpeakerHigh, SpeakerSlash, Star, SteeringWheel, Sun, X, Lightning, PersonSimpleWalk, ArrowCounterClockwise, CaretLeft, CaretRight, ArrowUp, ArrowDown, Hand, Question, Bag, Wrench, BookOpen } from '@phosphor-icons/react';
 import GameEngine from './game/Engine.js';
 import { readSave, VEHICLES, MISSIONS, money, clockTime } from './game/data.js';
+import { getMapProfile } from './game/mapProfiles.js';
 import Minimap from './components/Minimap.jsx';
 import { GaragePanel, HelpPanel, MapPanel, MissionsPanel, PausePanel, ResultPanel, SettingsPanel } from './components/Panels.jsx';
 import { MissionStageIcon } from './components/MissionArt.jsx';
@@ -80,7 +81,8 @@ function TouchButton({ label, input, icon: Icon, engine, className = '' }) {
 
 export default function App() {
   const host = useRef(null), engineRef = useRef(null), panelRef = useRef(null), saveRef = useRef(null);
-  const [save, setSave] = useState(() => readSave()); if (!saveRef.current) saveRef.current = save;
+  const [mapProfile] = useState(() => getMapProfile(window.location.search));
+  const [save, setSave] = useState(() => readSave(mapProfile.saveKey)); if (!saveRef.current) saveRef.current = save;
   const [hud, setHud] = useState(INITIAL_HUD);
   const [ready, setReady] = useState(false), [loading, setLoading] = useState({ progress: 3, text: '새로운 이야기를 준비하고 있습니다' });
   const [error, setError] = useState(null), [panel, setPanel] = useState(null), [result, setResult] = useState(null);
@@ -113,9 +115,9 @@ export default function App() {
         schedule(() => setNotifications(current => current.filter(n => n.id !== notification.id)), 4700);
       },
       onRadio: setStation,
-    });
+    }, mapProfile);
     return () => { for (const t of timers.current) clearTimeout(t); engine.dispose(); engineRef.current = null; };
-  }, [openPanel, schedule]);
+  }, [openPanel, schedule, mapProfile]);
 
   const startMission = id => { closePanel(); setWelcomeDismissed(true); engineRef.current?.startMission(id); };
   const vehicle = VEHICLES.find(v => v.id === save.vehicle) || VEHICLES[0];
@@ -135,7 +137,7 @@ export default function App() {
     </header>
 
     <div className={`hud-layer ${panel ? 'obscured' : ''}`}>
-      <div className="session-strip"><div className="session-mode"><span className="status-dot" /><span>{hud.mission ? '심부름 중' : '자유 주행'}</span><i /><span className="session-name">1인 세션</span></div><div className="world-weather"><Sun size={17} /><span>{save.settings.time === 'night' ? '22:16' : save.settings.time === 'day' ? '13:24' : '18:42'}</span><i /><span>27°C</span></div></div>
+      <div className="session-strip"><div className="session-mode"><span className="status-dot" /><span>{mapProfile.id === 'a' ? (hud.mission ? '후보 A · 심부름' : '후보 A · 프리뷰') : (hud.mission ? '심부름 중' : '자유 주행')}</span><i /><span className="session-name">{mapProfile.id === 'a' ? <a href="?" aria-label="기존 지도에서 다시 시작">기존 지도 돌아가기</a> : '1인 세션'}</span></div><div className="world-weather"><Sun size={17} /><span>{save.settings.time === 'night' ? '22:16' : save.settings.time === 'day' ? '13:24' : '18:42'}</span><i /><span>27°C</span></div></div>
 
       <div className="upper-left-content">
         <div className={`location-heading ${hud.moving ? 'location-compact' : ''}`}><p className="eyebrow"><span className="line-mark" /> 환영합니다</p><h1>포트 모로<span>.</span></h1><p className="city-tagline">거리마다 이야기가 흐릅니다.</p></div>
@@ -172,7 +174,7 @@ export default function App() {
     {panel === 'map' && <MapPanel hud={hud} engine={engine} onClose={closePanel} onMissions={() => openPanel('missions')} />}
     {panel === 'settings' && <SettingsPanel save={save} engine={engine} onClose={closePanel} />}
     {panel === 'help' && <HelpPanel onClose={closePanel} />}
-    {panel === 'rulebook' && <Rulebook onClose={closePanel} />}
+    {panel === 'rulebook' && <Rulebook onClose={closePanel} mapId={mapProfile.id} />}
     {panel === 'pause' && <PausePanel save={save} hud={hud} onClose={closePanel} onNavigate={openPanel} />}
     {panel === 'result' && result && <ResultPanel result={result} onClose={closePanel} onRetry={startMission} onJobs={() => openPanel('missions')} />}
 
