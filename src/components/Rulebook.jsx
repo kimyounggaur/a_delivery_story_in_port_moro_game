@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, BookOpen, ListBullets, MagnifyingGlass, X } from '@phosphor-icons/react';
-import { RULEBOOK_SECTIONS } from '../game/rulebookContent.js';
+import { RULEBOOK_SECTIONS, CANDIDATE_DISTRICT_DETAILS, CANDIDATE_B_DISTRICT_DETAILS } from '../game/rulebookContent.js';
 import { searchRulebook } from '../game/rulebookSearch.js';
 
 const entryTotal = RULEBOOK_SECTIONS.reduce((count, section) => count + section.entries.length, 0);
@@ -29,7 +29,8 @@ function ChapterNav({ sectionId, onSelect }) {
   );
 }
 
-function EntryCard({ entry }) {
+function EntryCard({ entry, mapId }) {
+  const districtDetails = mapId === 'b' ? CANDIDATE_B_DISTRICT_DETAILS : mapId === 'a' ? CANDIDATE_DISTRICT_DETAILS : [];
   const imageUrl = entry.illustration
     ? import.meta.env.BASE_URL + 'rulebook/' + entry.illustration + '.webp'
     : null;
@@ -47,6 +48,7 @@ function EntryCard({ entry }) {
       )}
       <div className="rulebook-body-copy">
         {entry.body.map((paragraph, index) => <p key={index}>{paragraph}</p>)}
+        {entry.id === 'districts' && districtDetails.map((paragraph, index) => <p key={'candidate-' + index}>{paragraph}</p>)}
         {entry.steps?.length > 0 && (
           <ol className="rulebook-steps">{entry.steps.map((step, index) => <li key={index}>{step}</li>)}</ol>
         )}
@@ -56,7 +58,7 @@ function EntryCard({ entry }) {
   );
 }
 
-export default function Rulebook({ onClose }) {
+export default function Rulebook({ onClose, mapId = 'classic' }) {
   const [query, setQuery] = useState('');
   const [sectionId, setSectionId] = useState(RULEBOOK_SECTIONS[0].id);
   const [focusEntry, setFocusEntry] = useState(null);
@@ -65,7 +67,7 @@ export default function Rulebook({ onClose }) {
   const inputRef = useRef(null);
   const activeSection = RULEBOOK_SECTIONS.find(section => section.id === sectionId) || RULEBOOK_SECTIONS[0];
   const searching = Boolean(query.trim());
-  const results = useMemo(() => searchRulebook(query), [query]);
+  const results = useMemo(() => searchRulebook(query, mapId), [query, mapId]);
 
   useEffect(() => {
     const returnFocus = document.activeElement;
@@ -216,7 +218,7 @@ export default function Rulebook({ onClose }) {
                   {activeSection.entries.map(entry => <button type="button" key={entry.id} onClick={() => setFocusEntry({ id: entry.id })}>{entry.title}<ArrowRight size={13} aria-hidden="true" /></button>)}
                 </div>
                 <div className="rulebook-entries">
-                  {activeSection.entries.map(entry => <EntryCard key={entry.id} entry={entry} />)}
+                  {activeSection.entries.map(entry => <EntryCard key={entry.id} entry={entry} mapId={mapId} />)}
                 </div>
                 <div className="rulebook-prev-next">
                   {RULEBOOK_SECTIONS.indexOf(activeSection) > 0 && (

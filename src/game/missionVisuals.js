@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MISSIONS } from './data.js';
-import { NETWORK } from './roads.js';
+import { BOUNDS, NETWORK } from './roads.js';
 import { nearestJunction, halfWidthAt } from './roadNetwork.js';
 import { disposeScene } from './world.js';
 
@@ -40,6 +40,78 @@ function sidewalkPosition(target, missionId, kind, opposite = false) {
   );
 }
 
+// Candidate A's lots are no longer all the same size. Search actual road
+// edges and the world's static colliders, rather than assuming the old 25/22 m
+// corner offset leaves enough sign and cargo space everywhere.
+const boundsOf = (rect) => ({
+  x0: rect.x0 ?? rect.minX ?? rect.x - rect.w / 2,
+  z0: rect.z0 ?? rect.minZ ?? rect.z - rect.d / 2,
+  x1: rect.x1 ?? rect.maxX ?? rect.x + rect.w / 2,
+  z1: rect.z1 ?? rect.maxZ ?? rect.z + rect.d / 2,
+});
+const distanceToRect = (x, z, rect) => {
+  const r = boundsOf(rect);
+  return Math.hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1));
+};
+
+export function isCandidateMarkerClear(profile, colliders, x, z, radius = 1.3) {
+  const bounds = profile.bounds ?? BOUNDS;
+  if (!Number.isFinite(x) || !Number.isFinite(z) ||
+      x < bounds.x0 + radius || x > bounds.x1 - radius ||
+      z < bounds.z0 + radius || z > bounds.z1 - radius) return false;
+  const roads = profile.roadRects || [];
+  if (!roads.length) return false;
+  // Require the marker to be roadside, but not in any carriageway, shared
+  // intersection, pedestrian lane, turnyard or plaza surface.
+  let roadside = Infinity;
+  for (const r of roads) {
+    const d = distanceToRect(x, z, r);
+    if (d < radius + .15) return false;
+    roadside = Math.min(roadside, d);
+  }
+  return roadside <= 12 && !(colliders || []).some(c => distanceToRect(x, z, c) < radius + .15);
+}
+
+function candidateCargoPosition(profile, colliders, sign) {
+  // Try the four directions in a stable order; the classic layout's eastward
+  // position is still preferred when free. Never place cargo through a wall.
+  for (const [dx, dz] of [[2.8, 0], [-2.8, 0], [0, 2.8], [0, -2.8], [3.4, 0], [-3.4, 0], [0, 3.4], [0, -3.4]]) {
+    const x = sign.x + dx, z = sign.z + dz;
+    if (isCandidateMarkerClear(profile, colliders, x, z, 1.1)) return { x, z };
+  }
+  return null;
+}
+
+export function chooseCandidateMarkerPosition(profile, colliders, target, missionId, kind, opposite = false, avoid = []) {
+  const node = nearestJunction(profile.network, target.x, target.z, { rim: true });
+  if (!node) return null;
+  const hx = halfWidthAt(node, 'x'), hz = halfWidthAt(node, 'z');
+  const sx = opposite || (missionId === 'delivery' && kind === 'dropoff') ? -1 : 1;
+  const sz = opposite || (missionId === 'delivery' && kind === 'pickup') ? -1 : 1;
+  const ideal = { x: node.x + sx * (hx + 3.5), z: node.z + sz * (hz + 3.5) };
+  const offsets = [1.75, 2.5, 3.5, 5, 7, 9, 12, 16, 21, 27, 33];
+  const candidates = [];
+  for (const [dx, dz] of [[sx, sz], [-sx, sz], [sx, -sz], [-sx, -sz]]) {
+    for (const ox of offsets) for (const oz of offsets) {
+      const x = node.x + dx * (hx + ox), z = node.z + dz * (hz + oz);
+      const distance = Math.hypot(x - target.x, z - target.z);
+      if (distance > 53 || avoid.some(p => Math.hypot(x - p.x, z - p.z) < 5)) continue;
+      // Stay in the preferred corner whenever it is safe, taking the closest
+      // alternative before moving farther from the objective.
+      const score = Math.hypot(x - ideal.x, z - ideal.z) + (dx !== sx || dz !== sz ? 12 : 0);
+      candidates.push({ x, z, score });
+    }
+  }
+  candidates.sort((a, b) => a.score - b.score || a.x - b.x || a.z - b.z);
+  let fallback = null;
+  for (const p of candidates) {
+    if (!isCandidateMarkerClear(profile, colliders, p.x, p.z)) continue;
+    fallback ||= p;
+    if (kind !== 'pickup' || candidateCargoPosition(profile, colliders, p)) return p;
+  }
+  return fallback;
+}
+
 function makeStoryLettering(kind) {
   const canvas = document.createElement('canvas');
   canvas.width = 768;
@@ -67,7 +139,9 @@ function makeStoryLettering(kind) {
 }
 
 export class MissionVisuals {
-  constructor(scene, onChange) {
+  constructor(scene, onChange, profile, colliders = []) {
+    this.profile = profile;
+    this.colliders = colliders;
     this.group = new THREE.Group();
     this.group.name = 'Mission roadside markers';
     this.group.visible = false;
@@ -143,8 +217,16 @@ export class MissionVisuals {
     if (!this.group.visible) return;
 
     const signs = this.models.get(this.kind) || [];
+    const candidate = this.profile?.id === 'a' || this.profile?.id === 'b';
+    const placed = [];
     signs.forEach((sign, index) => {
-      sign.position.copy(sidewalkPosition(this.target, this.missionId, this.kind, index === 1));
+      if (candidate) {
+        const p = chooseCandidateMarkerPosition(this.profile, this.colliders, this.target, this.missionId, this.kind, index === 1, placed);
+        sign.visible = Boolean(p);
+        if (!p) return; // keep the illuminated waypoint even if no safe lot is available
+        sign.position.set(p.x, .34, p.z);
+        placed.push(p);
+      } else sign.position.copy(sidewalkPosition(this.target, this.missionId, this.kind, index === 1));
       sign.rotation.y = Math.atan2(this.target.x - sign.position.x, this.target.z - sign.position.z);
     });
 
@@ -162,8 +244,14 @@ export class MissionVisuals {
 
     const cargo = this.models.get(this.cargo)?.[0];
     if (cargo) {
-      cargo.position.copy(sidewalkPosition(this.target, this.missionId, this.kind));
-      cargo.position.x += 2.2;
+      if (candidate) {
+        const p = placed[0] && candidateCargoPosition(this.profile, this.colliders, placed[0]);
+        cargo.visible = Boolean(p);
+        if (p) cargo.position.set(p.x, .34, p.z);
+      } else {
+        cargo.position.copy(sidewalkPosition(this.target, this.missionId, this.kind));
+        cargo.position.x += 2.2;
+      }
       cargo.rotation.y = -.2;
     }
   }

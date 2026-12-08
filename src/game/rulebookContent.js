@@ -274,3 +274,22 @@ export const RULEBOOK_SECTIONS = [
     ],
   },
 ];
+
+
+// Candidate A is an opt-in trial map. The classic handbook remains unchanged.
+export const CANDIDATE_DISTRICT_DETAILS = [
+  '후보 A 직교 변주: 대로 34m, 로 24m, 길 12m, 차량 골목 7m, 보행 샛길 4m. 지도에서 도로의 굵기와 도보 전용 표시를 구별하세요.',
+  '막다른 골목의 회차 마당에서는 천천히 방향을 바꾸세요. 샛길은 차에서 내려 걸어서 이용하며, 블루스 12마디 경로와 기존 심부름 좌표는 그대로 유지됩니다.',
+  '검증용 후보 A의 진행 기록은 기존 포트 모로와 별도로 저장됩니다. 기존 지도를 이용하려면 주소에서 map=a를 제거하고 다시 접속하세요.',
+];
+
+// The B preview retains A's road classes and core route, adding only the
+// selected exterior zone(s). These paragraphs never appear in the classic/A manual.
+export const CANDIDATE_B_DISTRICT_DETAILS = [
+  ...CANDIDATE_DISTRICT_DETAILS.slice(0, 2),
+  '후보 B는 후보 A의 대체안이 아니라 A+B 확장 검증입니다. 지도에서 해안 곡선로, 언덕 계단길, 부분 대각로 또는 전체 A+B를 골라 비교하세요. 기존 도로망, 보호된 심부름 좌표와 블루스 노선은 그대로 유지됩니다.',
+  '북쪽 스핀들 해안에는 곡선 해안로(순환로)와 물 위로 뻗은 보행 전용 잔교가 추가됩니다. 해안 전망대는 차량으로, 잔교 끝은 걸어서 이동할 수 있습니다. 기존 스핀들 부두의 지름길은 변경되지 않습니다.',
+  '종공 언덕 북쪽에는 최대 6% 경사의 둘레길과 네 개의 보행 전용 계단길이 있습니다. 차로 둘레길을 오르고, 걸어서 짧은 계단길을 비교하세요.',
+  '부분 대각로는 보호 노선을 자르는 시장–부두 직통 대각로 대신 외곽에서 시험하는 사선 도로입니다. 회전 필지·건물과 사선 산책 샛길을 비교할 수 있습니다.',
+  '후보 B의 전체·개별 구역은 각각 별도 진행 기록을 사용하므로 기존 및 후보 A 저장에 영향을 주지 않습니다. 지도나 상단의 후보 A로 돌아가기를 눌러 이전 검증 지도로 돌아갈 수 있습니다.',
+];

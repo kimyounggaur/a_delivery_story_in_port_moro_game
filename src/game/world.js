@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { seededRandom } from './rules.js';
 import { NETWORK, BLOCKS, BLOCK_NOTES } from './roads.js';
-import { halfWidthAt } from './roadNetwork.js';
+import { halfWidthAt, roadRects } from './roadNetwork.js';
 import { createWorldRemaster } from './worldRemaster.js';
+import { planCandidateWorld, subtractParcel } from './candidateWorld.js';
+import { addCandidateBWorld } from './candidateBWorld.js';
 
 const boxGeo = new THREE.BoxGeometry(1, 1, 1);
 const cylinderGeo = new THREE.CylinderGeometry(1, 1, 1, 9);
@@ -20,7 +22,8 @@ export class Batcher {
     temp.position.set(x, y, z); temp.rotation.set(rx, ry, rz); temp.scale.set(sx, sy, sz); temp.updateMatrix();
     const g = geo.index ? geo.toNonIndexed() : geo.clone();
     g.applyMatrix4(temp.matrix);
-    const key = this.chunked ? `${material.uuid}/${Math.floor(x / 240)}/${Math.floor(z / 240)}` : material;
+    const size = typeof this.chunked === 'number' ? this.chunked : 240;
+    const key = this.chunked ? `${material.uuid}/${Math.floor(x / size)}/${Math.floor(z / size)}` : material;
     if (!this.items.has(key)) this.items.set(key, { material, geometries: [] });
     this.items.get(key).geometries.push(g);
   }
@@ -151,9 +154,12 @@ function harborCornerGeometry(half, height) {
   return geometry;
 }
 
-export function createWorld(scene, onRemasterChange) {
+export function createWorld(scene, onRemasterChange, profile) {
+  // Profile A is opt-in; the original world and its seeded fingerprint stay exact.
+  const candidate = (profile?.id === 'a' || profile?.id === 'b') ? planCandidateWorld(profile) : null;
+  const vehicleBarriers = [], markerObstacles = [];
   const random = seededRandom(407);
-  const mainBatch = new Batcher(true), fallbackBatches = new Map();
+  const mainBatch = new Batcher(candidate ? 360 : true), fallbackBatches = new Map();
   let batch = mainBatch;
   const group = new THREE.Group(); group.name = 'Port Morrow'; scene.add(group);
   const remaster = createWorldRemaster(group, onRemasterChange);
@@ -218,6 +224,7 @@ export function createWorld(scene, onRemasterChange) {
   batch.box(ground, 0, -.17, 0, 1310, .3, 1360);
   // Road paint is modeled above the asphalt to avoid z-fighting.
   // Keep the old coordinate ordering (north–south before east–west) to preserve batching.
+  if (!candidate) {
   const coordinates = [...new Set(NETWORK.pieces.map(piece => piece.c))].sort((a, b) => a - b);
   for (const c of coordinates) {
     const pieces = NETWORK.pieces.filter(piece => piece.c === c)
@@ -260,6 +267,88 @@ export function createWorld(scene, onRemasterChange) {
     }
   }
 
+  } else {
+    // Use real edge extents to paint the different street grades. No stripe
+    // crosses a disabled junction arm, a foot-only passage or a turning yard.
+    const rules = {
+      blvd: { step: 12, edge: 8, double: true },
+      street: { step: 11, edge: 5.5, double: false },
+      lane: { step: 10, edge: 0, double: false },
+    };
+    for (const p of profile.network.pieces) {
+      const r = rules[p.road.cls]; if (!r) continue;
+      const ns = p.axis === 'x';
+      const roadBox = (mat, offset, along, across, length) => {
+        if (ns) batch.box(mat, p.c + offset, .015, along, across, .017, length);
+        else batch.box(mat, along, .015, p.c + offset, length, .017, across);
+      };
+      for (let along = p.a + r.step / 2; along <= p.b - r.step / 2; along += r.step) {
+        if (p.nodes.some(n => n.junction && Math.abs(along - (ns ? n.z : n.x)) < halfWidthAt(n, ns ? 'z':'x') + r.step / 2 + 2)) continue;
+        if (r.double) {
+          roadBox(yellow, -.19, along, .12, r.step);
+          roadBox(yellow, .19, along, .12, r.step);
+        } else roadBox(p.road.cls === 'street' ? yellow : white, 0, along, .13, 4);
+        if (r.edge) for (const side of [-1,1]) roadBox(white, side*r.edge, along, .13, 4.5);
+      }
+    }
+    for (const n of profile.network.nodes) {
+      if (!n.junction || n.rim) continue;
+      for (const edge of n.edges) {
+        if (edge.piece.width < 12 || edge.length < 8) continue;
+        const ns = edge.axis === 'x';
+        const sign = Math.sign(ns ? edge.to.z - n.z : edge.to.x - n.x);
+        const cross = halfWidthAt(n, ns ? 'z' : 'x');
+        const offset = cross + 2.6;
+        if (edge.length < offset + 1.4) continue;
+        const stripes = Math.max(1, Math.floor((edge.piece.width/2-1.8)/2.1));
+        for (let k = -stripes;k <= stripes;k++) {
+          if (ns) batch.box(white, n.x+k*2.1,.018,n.z+sign*offset,1.1,.016,2.8);
+          else batch.box(white,n.x+sign*offset,.018,n.z+k*2.1,2.8,.016,1.1);
+        }
+      }
+    }
+    // Footpaths have a different stone paving and bollards, but they stay
+    // physically passable for walking; vehicle barriers are separate AABBs.
+    const footStone = material('#b4a498', { map:concreteTex });
+    const surface = profile.surfaceNetwork ?? profile.walkNetwork;
+    const surfaceRects = roadRects(surface);
+    const driveRects = roadRects(profile.network);
+    for (let i=0;i<surface.pieces.length;i++) {
+      const p = surface.pieces[i];
+      if (p.road.cls !== 'foot') continue;
+      const r = surfaceRects[i];
+      // Clipping at broad road edges avoids coloring motor traffic lanes.
+      const slabs = driveRects.reduce((a,mask)=>a.flatMap(c=>subtractParcel(c,mask)),[r]);
+      for (const c of slabs) batch.box(footStone,(c.x0+c.x1)/2,.015,(c.z0+c.z1)/2,c.x1-c.x0,.03,c.z1-c.z0);
+    }
+    for (const r of candidate.turnarounds) {
+      const x=(r.x0+r.x1)/2,z=(r.z0+r.z1)/2;
+      const rim = Math.min(r.x1-r.x0,r.z1-r.z0)/2-.4;
+      batch.box(ground,x,-.008,z,r.x1-r.x0,.018,r.z1-r.z0);
+      // A low painted turning ring, no raised object in its swept area.
+      for (let i=0;i<16;i++) {
+        const angle=i*Math.PI/8;
+        batch.box(white,x+Math.cos(angle)*rim,.017,z+Math.sin(angle)*rim,.25,.012,1.35,-angle);
+      }
+    }
+    for (const r of candidate.plazas) {
+      const x=(r.x0+r.x1)/2,z=(r.z0+r.z1)/2;
+      // Visible paved forecourt, kept flat for driving wherever the profile
+      // allows it; no speculative monument at a protected junction.
+      batch.box(footStone,x,.018,z,r.x1-r.x0,.035,r.z1-r.z0);
+    }
+    vehicleBarriers.push(...candidate.footRestrictions);
+    for (const b of candidate.barriers) {
+      vehicleBarriers.push({ minX:b.minX,maxX:b.maxX,minZ:b.minZ,maxZ:b.maxZ });
+      for (let n=-1;n<=1;n++) {
+        const offset=n*1.38,x=b.x+(b.vertical?offset:0),z=b.z+(b.vertical?0:offset);
+        batch.add(cylinderGeo,metal,x,.58,z,.13,1.16,.13);
+        batch.add(cylinderGeo,red,x,1.09,z,.141,.18,.141);
+        batch.add(cylinderGeo,cream,x,1.21,z,.14,.07,.14);
+      }
+    }
+  }
+
   const trunkTex = canvasTexture(64, 256, (ctx, w, h) => {
     ctx.fillStyle = '#796a51'; ctx.fillRect(0, 0, w, h);
     for (let i = 0; i < 32; i++) { ctx.fillStyle = i % 2 ? '#96806a' : '#655c49'; ctx.fillRect(0, i * 8, w, 3 + random() * 4); }
@@ -279,7 +368,7 @@ export function createWorld(scene, onRemasterChange) {
     place(path, { x, y: .34, z, yaw, height: h });
   }
 
-  function building(x, z, w, d, h, type, signText) {
+  function building(x, z, w, d, h, type, signText, compact = false) {
     const facade = type === 0 ? sandFacade : type === 1 ? paleFacade : glassFacade;
     const base = type === 0 ? cream : stone;
     batch.box(base, x, 2.35, z, w + .7, 4.5, d + .7);
@@ -291,7 +380,7 @@ export function createWorld(scene, onRemasterChange) {
       batch.box(glass, x, 2.2, z + edge * (d / 2 + .39), w - 3, 3.6, .1);
       batch.box(glass, x + edge * (w / 2 + .39), 2.2, z, .1, 3.6, d - 3);
     }
-    const count = Math.ceil(w / 5.5);
+    const count = Math.ceil(w / (compact ? 10 : 5.5));
     for (let i = 0; i <= count; i++) {
       const dx = x - w / 2 + i * w / count;
       batch.box(base, dx, 2.5, z + d / 2 + .52, .26, 4.5, .55);
@@ -308,12 +397,19 @@ export function createWorld(scene, onRemasterChange) {
       }
     } else {
       for (let floor = 12; floor < h; floor += 12) batch.box(base, x, floor, z, w + .45, .3, d + .45);
-      batch.box(dark, x, 4.5, z + d / 2 + 1.5, w * .83, .18, 2.8);
-      batch.box(dark, x - w / 2 - 1.5, 4.5, z, 2.8, .18, d * .83);
-      batch.box(dark, x + w / 2 + 1.5, 4.5, z, 2.8, .18, d * .83);
+      if (!compact) {
+        batch.box(dark, x, 4.5, z + d / 2 + 1.5, w * .83, .18, 2.8);
+        batch.box(dark, x - w / 2 - 1.5, 4.5, z, 2.8, .18, d * .83);
+        batch.box(dark, x + w / 2 + 1.5, 4.5, z, 2.8, .18, d * .83);
+      } else {
+        // Compact facade trim cannot project into narrow legal routes.
+        batch.box(dark,x,4.5,z+d/2+.35,w*.84,.18,.8);
+      }
     }
-    batch.box(metal, x - w * .24, h + 1.3, z + d * .2, 4.8, 2, 3.2);
-    batch.box(metal, x + w * .26, h + 1.3, z - d * .25, 3, 2, 4);
+    if (!compact || h > 24) {
+      batch.box(metal, x - w * .24, h + 1.3, z + d * .2, 4.8, 2, 3.2);
+      if (!compact) batch.box(metal, x + w * .26, h + 1.3, z - d * .25, 3, 2, 4);
+    }
     colliders.push({ minX: x - w / 2 - .8, maxX: x + w / 2 + .8, minZ: z - d / 2 - .8, maxZ: z + d / 2 + .8 });
     mapBuildings.push({ x, z, w, d, h, park: false });
     if (signText) {
@@ -358,7 +454,7 @@ export function createWorld(scene, onRemasterChange) {
     batch.add(sidewalkGeo, sidewalk, x, .21, z);
     sidewalkGeo.dispose();
   }
-  for (const block of BLOCKS) {
+  if (!candidate) for (const block of BLOCKS) {
     const { cx: x, cz: z, col: bx, row: bz, w: width, d: depth } = block;
     const harborCorner = BLOCK_NOTES[x + '/' + z]?.pad === 'harborCorner';
     if (harborCorner && block.standard) {
@@ -459,6 +555,86 @@ export function createWorld(scene, onRemasterChange) {
     }
   }
 
+  if (candidate) {
+    // Surface slabs form a rectangular decomposition of each actual land
+    // polygon. Preserve the bevel and tiles on original protected parcels.
+    const reserved = profile.reservedLots ?? [];
+    const newLand = candidate.land.flatMap(r=>reserved.reduce((a,mask)=>a.flatMap(c=>subtractParcel(c,mask)),[r]));
+    for (const r of newLand) {
+      const w=r.x1-r.x0,d=r.z1-r.z0;
+      if (w <= .01 || d <= .01) continue;
+      const x=(r.x0+r.x1)/2,z=(r.z0+r.z1)/2;
+      batch.box(curb,x,.1,z,w,.24,d);
+      const g=new THREE.BoxGeometry(w,.22,d);
+      const uv=g.attributes.uv;
+      for (let i=0;i<uv.count;i++) uv.setXY(i,uv.getX(i)*w/3.85,uv.getY(i)*d/3.85);
+      batch.add(g,sidewalk,x,.21,z);g.dispose();
+    }
+    for (const r of reserved) {
+      const x=r.x ?? (r.x0+r.x1)/2,z=r.z ?? (r.z0+r.z1)/2,w=r.x1-r.x0,d=r.z1-r.z0;
+      if (BLOCK_NOTES[x+'/'+z]?.pad === 'harborCorner') {
+        const curbGeo=harborCornerGeometry((w-.3)/2,.24);
+        const sidewalkGeo=harborCornerGeometry((w-1.2)/2,.22);
+        batch.add(curbGeo,curb,x,.1,z);batch.add(sidewalkGeo,sidewalk,x,.21,z);
+        curbGeo.dispose();sidewalkGeo.dispose();
+      } else pad(x,z,w,d);
+    }
+    for (const b of candidate.preserved) {
+      const {x,z,w,d,h,type,signText}=b;
+      if (b.park) {
+        batch.box(grass,x,.34,z,69,.1,69);
+        batch.box(sand,x,.4,z,4,.06,68);
+        batch.box(sand,x,.4,z,68,.06,4);
+        batch.add(new THREE.CylinderGeometry(8,8.5,.7,32),stone,x,.65,z);
+        batch.add(new THREE.CylinderGeometry(7.3,7.3,.08,32),glass,x,1.04,z);
+        mapBuildings.push({x,z,w,d,park:true}); continue;
+      }
+      const originalBuilding=()=>{
+        building(x,z,w,d,h,type,signText);
+        if (h>65) {
+          batch.box(glassFacade,x,h+7,z,w*.63,14,d*.66);
+          batch.box(stone,x,h+14.5,z,w*.65,.6,d*.68);
+        }
+      };
+      const key=x+'/'+z, landmark=landmarks.get(key);
+      if (landmark) {
+        fallback(landmark.path,originalBuilding);
+        place(landmark.path,{x,y:.34,z,yaw:landmark.yaw,fit:{width:w+1,depth:d+1}});
+        if (landmark.path.startsWith('waterfront')) {
+          const apronX=x+Math.sign(Math.sin(landmark.yaw))*(w/2+2);
+          for(let i=0;i<6;i++) place('cargo/press_parcel_street',{
+            x:apronX+(i%2)*.85,y:.34+Math.floor(i/4)*.27,z:z+8+(i%4)*1.1,
+            yaw:landmark.yaw+(i%3-1)*.12,scale:1.6,
+          });
+        }
+      } else if(market.has(key)) {
+        const path='street/clockmarket_shop';
+        fallback(path,originalBuilding);
+        for (const dx of [-1,1]) for (const dz of [-1,1]) place(path,{
+          x:x+dx*w/4,y:.34,z:z+dz*d/4,yaw:dx*Math.PI/2,
+          fit:{width:w/2+.35,depth:d/2+.35},
+        });
+      } else originalBuilding();
+    }
+    for (const b of candidate.generated) building(b.x,b.z,b.w,b.d,b.h,b.type,null,true);
+    // Sparse, grade-aware streetscape; the same GLB instances are reused.
+    for (const p of candidate.props.palms) palm(p.x,p.z,p.h);
+    for (const p of candidate.props.lamps) streetLamp(p.x,p.z,p.rot);
+    for (const p of candidate.props.signals) {
+      const lx=p.x,lz=p.z,path='street/traffic_signal';
+      const yaw=lx>p.junctionX?Math.PI:0;
+      fallback(path,()=>{
+        const direction=Math.cos(yaw),dx=direction*6;
+        batch.add(cylinderGeo,metal,lx,3.6,lz,.1,7.2,.1);
+        batch.box(metal,lx+dx,7.1,lz,12,.14,.15);
+        batch.box(dark,lx+direction*11,6.8,lz,.65,1.8,.5);
+        for(let c=0;c<3;c++) batch.add(signalGeometry,signalMaterials[c],lx+direction*11,7.35-c*.54,lz+.26);
+      });
+      place(path,{x:lx,y:.34,z:lz,yaw,stretch:[2.65,1.16,1.16]});
+      trafficSignals.push({x:p.junctionX,z:p.junctionZ});
+    }
+  }
+
   // Coastal margin and the mountains beyond the northern city edge.
   batch.box(sand, -642, -.14, 0, 88, .12, 1800);
   // The crane sits on the coastal apron beyond the playable western edge,
@@ -506,9 +682,19 @@ export function createWorld(scene, onRemasterChange) {
   }));
   sky.renderOrder = -1; scene.add(sky);
   leafGeo.dispose();
+  if (candidate) {
+    markerObstacles.push(...colliders);
+    for (const p of [...candidate.props.palms,...candidate.props.lamps,...candidate.props.signals,...candidate.barriers]) {
+      markerObstacles.push({minX:p.x-.7,maxX:p.x+.7,minZ:p.z-.7,maxZ:p.z+.7});
+    }
+  }
+  // B only adds its peripheral meshes; A's generated geometry, placements, and collision boxes are unchanged.
+  const extension = profile?.id === 'b' ? addCandidateBWorld(group,profile.bFeatures,{asphaltTex,concreteTex,glassFacade,sandFacade,paleFacade}) : null;
+  if (extension) mapBuildings.push(...extension.mapBuildings);
   const remasterReady = remaster.load();
   return { group, colliders, mapBuildings, sky, ocean, lamps, trafficSignals, placements, remasterReady,
-    disposeRemaster: remaster.dispose, materials: { glassFacade, sandFacade, paleFacade } };
+    disposeRemaster: remaster.dispose, materials: { glassFacade, sandFacade, paleFacade }, vehicleBarriers, markerObstacles:candidate?markerObstacles:colliders, candidateStats:candidate?.stats,
+    ...(extension ? {orientedColliders:extension.orientedColliders,bStats:extension.stats} : {}) };
 }
 
 export function createTrafficCar(color = '#a9aca1', police = false) {

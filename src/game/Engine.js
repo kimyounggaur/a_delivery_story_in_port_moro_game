@@ -4,11 +4,19 @@ import * as THREE from 'three';
 import { createWorld, createTrafficCar, createPerson, disposeScene } from './world.js';
 import { GameAudio } from './audio.js';
 import { RaceInteractions } from './raceInteractions.js';
-import { DeliveryInteractions } from './deliveryInteractions.js';
+import { DeliveryInteractions, projectShortcut, HARBOR } from './deliveryInteractions.js';
 import { MissionVisuals, missionMarkerKind, MARKER_COLORS } from './missionVisuals.js';
 import { MISSIONS, INTERACTION_MISSIONS, SPAWN, VEHICLES, districtAt, writeSave } from './data.js';
 import { LINES, TRAM_BOULEVARD } from './roads.js';
 import { clamp, lerp, distance, seededRandom, circleBoxCollision, sweptCheckpoint, roadRoute, nearestRoad } from './rules.js';
+import { nearestCandidateRoad, roadRouteCandidate } from './candidateRouting.js';
+import { isCandidateB, isAdvancedMap, nearestHybridRoad, routeHybrid, sampleBHeight, sampleBTerrainHeight,
+  allowBPosition, constrainBMotion, orientedSegmentHits, orientedCameraSafePoint,
+  featureAtBPoint, inCandidateCore } from './candidateBMotion.js';
+import { circleOrientedBoxCollision, nearestFlexibleRoad } from './flexibleRoadNetwork.js';
+import { nearestPiece } from './roadNetwork.js';
+import { graphEdges, makeTraveler, travelerPoint, travelerSpeed, advanceTraveler, redForTraveler, stopLineDistance,
+  createColliderIndex, segmentHits, cameraSafePoint } from './trafficGraph.js';
 
 const CAMERA_TARGET = new THREE.Vector3();
 const LOOK_TARGET = new THREE.Vector3();
@@ -25,7 +33,8 @@ function trafficLine(t) {
 }
 
 export default class GameEngine {
-  constructor(container, save, callbacks) {
+  constructor(container, save, callbacks, mapProfile = undefined) {
+    this.mapProfile = mapProfile;
     this.container = container; this.save = save; this.callbacks = callbacks; this.disposed = false;
     this.keys = new Set(); this.virtualKeys = new Set(); this.paused = false; this.ready = false; this.moving = false;
     this.lastTime = 0; this.time = 0; this.accumulator = 0; this.lastHud = 0; this.lastSave = 0;
@@ -76,7 +85,12 @@ export default class GameEngine {
       if (this.disposed) return;
       if (document.fonts) await document.fonts.load('600 61px "Moro Sans"', '트램라인 포트 모로');
       if (this.disposed) return;
-      this.world = createWorld(this.scene, () => { if (!this.disposed) this.renderDirty = true; });
+      this.world = createWorld(this.scene, () => { if (!this.disposed) this.renderDirty = true; }, this.mapProfile);
+      if (isAdvancedMap(this.mapProfile)) {
+        this.buildingIndex = createColliderIndex(this.world.colliders);
+        this.vehicleIndex = createColliderIndex([...this.world.colliders, ...(this.world.vehicleBarriers || [])]);
+        if (isCandidateB(this.mapProfile)) this.orientedIndex = createColliderIndex(this.world.orientedColliders || []);
+      }
       this.callbacks.onLoad(46, '트램라인 대로를 여는 중입니다');
       this.createPlayer(); this.createTraffic(); this.createPedestrians(); this.createMarkers(); this.createEffects();
       this.race = new RaceInteractions(this); this.delivery = new DeliveryInteractions(this);
@@ -176,6 +190,31 @@ export default class GameEngine {
   createTraffic() {
     const random = seededRandom(771);
     const colors = ['#bfc0b6', '#586263', '#b8a68d', '#4c696e', '#9d553d', '#ddddcd', '#303e3a'];
+    if (isAdvancedMap(this.mapProfile)) {
+      const edges = graphEdges(this.mapProfile.network);
+      this.trafficRandom = seededRandom(77102);
+      for (let i = 0; i < 30; i++) {
+        const traveler = makeTraveler(edges, random, { avoid: [{ point:this.carPosition,distance:28 }, ...this.traffic.map(t=>({ point:t.mesh.position,distance:9 }))] });
+        if (!traveler) break;
+        const mesh = createTrafficCar(colors[i % colors.length]), pos = travelerPoint(traveler);
+        mesh.position.set(pos.x, .025, pos.z); mesh.rotation.y = pos.heading;
+        mesh.visible = distance(mesh.position, this.carPosition) < 225;
+        this.scene.add(mesh);
+        const baseSpeed = 9 + random() * 7;
+        this.traffic.push({ mesh, traveler, speed: travelerSpeed(traveler, baseSpeed), baseSpeed, stopped: 0, nearMiss: false });
+      }
+      // Keep the familiar boulevard parking only when the physical street remains wide enough.
+      const tram = this.mapProfile.network.pieces.filter(p => p.road.name === '트램라인 대로' ||
+        p.road.id === TRAM_BOULEVARD).filter(p => p.axis === 'x' && p.width >= 28);
+      for (let i = 0; i < 8; i++) {
+        const x = i % 2 ? -14 : 14, z = 175 - i * 28;
+        if (!tram.some(p => Math.abs(p.c - x) < p.width / 2 - 1.3 && z >= p.a + 3 && z <= p.b - 3 &&
+          !p.nodes.some(n => Math.abs(n.z - z) < 22))) continue;
+        const parked = createTrafficCar(colors[(i + 3) % colors.length]);
+        parked.position.set(x,.02,z); parked.rotation.y = i % 2 ? Math.PI : 0; this.scene.add(parked);
+      }
+      return;
+    }
     for (let i = 0; i < 30; i++) {
       const mesh = createTrafficCar(colors[i % colors.length]);
       const vertical = i % 2 === 0, lines = vertical ? LINES.ns : LINES.ew;
@@ -198,6 +237,23 @@ export default class GameEngine {
 
   createPedestrians() {
     const random = seededRandom(947), colors = ['#bba991', '#384c4e', '#9b7862', '#687c71', '#a2a691', '#687381'];
+    if (isAdvancedMap(this.mapProfile)) {
+      const edges = graphEdges(this.mapProfile.walkNetwork, { walk: true });
+      const tramEdges = edges.filter(e => e.piece.road.name === '트램라인 대로' || e.piece.road.id === TRAM_BOULEVARD);
+      this.pedestrianRandom = seededRandom(94702);
+      for (let i = 0; i < 40; i++) {
+        const walker = makeTraveler(i < 16 && tramEdges.length ? tramEdges : edges, random, { walk: true, side: i % 2 ? -1 : 1 });
+        if (!walker) break;
+        const person = createPerson(colors[i % colors.length], i % 3 ? '#af8160' : '#76513b');
+        const pos = travelerPoint(walker);
+        person.position.set(pos.x,.27,pos.z); person.rotation.y = pos.heading;
+        this.resolveCollisions(person.position, .38, false);
+        person.visible = distance(person.position, this.carPosition) < 115;
+        this.scene.add(person);
+        this.pedestrians.push({ mesh: person, walker, speed: .55 + random() * .65, phase: random() * 10 });
+      }
+      return;
+    }
     const tramLine = LINES.ns.find(line => line.id === TRAM_BOULEVARD);
     const pedestrianLines = LINES.ns.slice(1, 7);
     for (let i = 0; i < 40; i++) {
@@ -213,7 +269,7 @@ export default class GameEngine {
 
   createMarkers() {
     this.marker = new THREE.Group(); this.scene.add(this.marker); this.marker.visible = false;
-    this.missionVisuals = new MissionVisuals(this.scene, () => { this.renderDirty = true; });
+    this.missionVisuals = new MissionVisuals(this.scene, () => { this.renderDirty = true; }, this.mapProfile, this.world?.markerObstacles ?? this.world?.colliders);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(7, .12, 8, 64), new THREE.MeshBasicMaterial({ color: '#ed9278', transparent: true, opacity: .85 }));
     ring.rotation.x = Math.PI / 2; ring.position.y = .22; this.marker.add(ring);
     this.markerRing = ring;
@@ -370,6 +426,15 @@ export default class GameEngine {
     this.updateEffects(dt);
     for (const p of this.pedestrians) {
       p.mesh.visible = distance(p.mesh.position, this.getPosition()) < 115;
+      if (p.walker) {
+        if (!this.pedestrianRandom) this.pedestrianRandom = seededRandom(94702);
+        advanceTraveler(p.walker, p.speed * dt, this.pedestrianRandom);
+        const point = travelerPoint(p.walker);
+        p.mesh.position.set(point.x, .27, point.z); p.mesh.rotation.y = point.heading;
+        this.resolveCollisions(p.mesh.position, .38, false);
+        if (p.mesh.visible) p.mesh.userData.animate(this.time * p.speed * 5 + p.phase);
+        continue;
+      }
       if (!p.mesh.visible) continue;
       p.mesh.position.z += p.dir * p.speed * dt;
       if (Math.abs(p.mesh.position.z - p.z) > 32) { p.dir *= -1; p.mesh.rotation.y += Math.PI; }
@@ -449,12 +514,20 @@ export default class GameEngine {
     }
     this.resolveCollisions(this.carPosition, 1.25, true);
     this.totalDistance += Math.hypot(dx, dz);
-    if (Math.abs(this.carPosition.x) > 590 || Math.abs(this.carPosition.z) > 590) {
+    if (isCandidateB(this.mapProfile)) {
+      if (constrainBMotion(this.mapProfile, beforeMove, this.carPosition, {radius:1.25})) {
+        this.drivingCollision = true; this.autoBoostCoast = false;
+        if (Math.abs(this.speed) > 6) this.impact(5);
+        this.speed *= -.28; this.sideSpeed *= .2;
+      }
+      this.carPosition.y = .03 + sampleBHeight(this.mapProfile,this.carPosition.x,this.carPosition.z);
+    } else if (Math.abs(this.carPosition.x) > 590 || Math.abs(this.carPosition.z) > 590) {
       this.carPosition.x = clamp(this.carPosition.x, -590, 590); this.carPosition.z = clamp(this.carPosition.z, -590, 590);
       this.drivingCollision = true;
       if (Math.abs(this.speed) > 6) this.impact(5); this.speed *= -.28;
     }
     this.car.position.copy(this.carPosition); this.car.rotation.y = this.heading;
+    if (isCandidateB(this.mapProfile)) { this.car.rotation.order='YXZ'; this.car.rotation.x = this.groundPitch(this.carPosition,this.heading); }
     if (this.carModel) {
       this.carModel.rotation.z = lerp(this.carModel.rotation.z, -this.steer * Math.abs(this.speed) * .0007, .08);
       this.carModel.rotation.x = lerp(this.carModel.rotation.x, brake && this.speed > 5 ? -.014 : throttle ? .006 : 0, .08);
@@ -489,12 +562,57 @@ export default class GameEngine {
     } else this.person.userData.animate(0);
     this.delivery?.constrainMove(beforeMove, this.footPosition, .38);
     this.resolveCollisions(this.footPosition, .38, false);
-    this.footPosition.x = clamp(this.footPosition.x, -585, 585); this.footPosition.z = clamp(this.footPosition.z, -585, 585);
-    this.person.position.copy(this.footPosition); this.person.position.y = .28;
+    if (isCandidateB(this.mapProfile)) {
+      constrainBMotion(this.mapProfile,beforeMove,this.footPosition,{walk:true,radius:.38});
+      this.footPosition.y = .03+sampleBHeight(this.mapProfile,this.footPosition.x,this.footPosition.z,{walk:true});
+      this.person.position.copy(this.footPosition); this.person.position.y = this.footPosition.y+.25;
+    } else {
+      this.footPosition.x = clamp(this.footPosition.x, -585, 585); this.footPosition.z = clamp(this.footPosition.z, -585, 585);
+      this.person.position.copy(this.footPosition); this.person.position.y = .28;
+    }
     this.speed = 0; this.boosting = false;
   }
 
-  resolveCollisions(position, radius, car) {
+  resolveCollisions(position, radius, car, vehicle = car) {
+    if (isAdvancedMap(this.mapProfile)) {
+      // Query nearby static boxes only. A second query handles a resolution that entered
+      // an adjacent box; deterministic insertion order keeps the narrow phase stable.
+      const index = vehicle ?
+        (this.vehicleIndex ||= createColliderIndex([...this.world.colliders, ...(this.world.vehicleBarriers || [])])) :
+        (this.buildingIndex ||= createColliderIndex(this.world.colliders));
+      for (let pass = 0; pass < 4; pass++) {
+        const candidates = index.query(position.x - radius - 2, position.x + radius + 2,
+          position.z - radius - 2, position.z + radius + 2);
+        let changed = false;
+        for (const collider of candidates) {
+          const hit = circleBoxCollision(position.x, position.z, radius, collider);
+          if (!hit) continue;
+          changed = true;
+          position.x += hit.nx * hit.depth; position.z += hit.nz * hit.depth;
+          if (car) { this.drivingCollision = true; this.autoBoostCoast = false; }
+          if (car && Math.abs(this.speed) > 2) {
+            this.impact(Math.min(24, Math.abs(this.speed) * .38));
+            this.speed *= -.22; this.sideSpeed *= -.1;
+          }
+        }
+        if (isCandidateB(this.mapProfile)) {
+          const oriented = this.orientedIndex ||= createColliderIndex(this.world.orientedColliders || []);
+          for (const collider of oriented.query(position.x-radius-2,position.x+radius+2,position.z-radius-2,position.z+radius+2)) {
+            const hit = circleOrientedBoxCollision(position.x,position.z,radius,collider);
+            if (!hit) continue;
+            changed = true;
+            position.x += hit.nx * hit.depth; position.z += hit.nz * hit.depth;
+            if (car) { this.drivingCollision = true; this.autoBoostCoast = false; }
+            if (car && Math.abs(this.speed) > 2) {
+              this.impact(Math.min(24, Math.abs(this.speed) * .38));
+              this.speed *= -.22; this.sideSpeed *= -.1;
+            }
+          }
+        }
+        if (!changed) break;
+      }
+      return;
+    }
     for (const collider of this.world.colliders) {
       if (position.x < collider.minX - 3 || position.x > collider.maxX + 3 || position.z < collider.minZ - 3 || position.z > collider.maxZ + 3) continue;
       const hit = circleBoxCollision(position.x, position.z, radius, collider);
@@ -523,6 +641,7 @@ export default class GameEngine {
   }
 
   updateTraffic(dt) {
+    if (isAdvancedMap(this.mapProfile)) { this.updateCandidateTraffic(dt); return; }
     for (const t of this.traffic) {
       const p = t.mesh.position;
       t.mesh.visible = distance(p, this.getPosition()) < 225;
@@ -557,14 +676,91 @@ export default class GameEngine {
     }
   }
 
+  updateCandidateTraffic(dt) {
+    if (!this.trafficRandom) this.trafficRandom = seededRandom(77102);
+    const signalKeys = this.candidateSignalKeys ||= new Set((this.world?.trafficSignals || []).map(s => `${s.x}/${s.z}`));
+    for (const t of this.traffic) {
+      const p = t.mesh.position, traveler = t.traveler;
+      t.mesh.visible = distance(p, this.getPosition()) < 225;
+      if (!traveler || t.stopped > 0) { t.stopped = Math.max(0,t.stopped-dt); continue; }
+      const red = signalKeys.has(traveler.to.key) && redForTraveler(traveler, this.time);
+      const stop = stopLineDistance(traveler);
+      const heading = travelerPoint(traveler).heading;
+      const ahead = (other, gap = 10) => {
+        if (!other) return false;
+        const dx = other.x - p.x, dz = other.z - p.z;
+        return -Math.sin(heading)*dx-Math.cos(heading)*dz > 0 &&
+          Math.abs(Math.cos(heading)*dx-Math.sin(heading)*dz) < 2.8 &&
+          Math.hypot(dx,dz) < gap;
+      };
+      const rival = this.race?.rival;
+      // At the real crossing a car already occupying the junction has priority.
+      // Only a car actually in its central 4m blocks another (waiting approaches
+      // do not reserve the junction and cannot mutually deadlock).
+      const crossBlocked = traveler.length-traveler.progress < 8 &&
+        this.traffic.some(other => other !== t && distance(other.mesh.position,traveler.to) < 4);
+      const blocked = crossBlocked || ahead(rival,9) || this.traffic.some(other => other !== t && ahead(other.mesh.position,8));
+      let targetSpeed = blocked ? 0 : travelerSpeed(traveler,t.baseSpeed);
+      if (red && stop >= 0) targetSpeed = Math.min(targetSpeed, Math.sqrt(8 * Math.max(0,stop-.35)));
+      t.speed = lerp(t.speed,targetSpeed,1-Math.exp(-dt*3));
+      if (!blocked || !crossBlocked && !this.traffic.some(other => other !== t && ahead(other.mesh.position,4)) && !ahead(rival,4)) {
+        const meters = advanceTraveler(traveler,t.speed*dt,this.trafficRandom,{red});
+        const point = travelerPoint(traveler);
+        p.set(point.x,.025,point.z);
+        // Graph points have verified drive surface; narrow phase is a final protection
+        // against unforeseen placement and pedestrian-only bollards.
+        this.resolveCollisions(p,1.1,false,true);
+        const diff = ((point.heading-t.mesh.rotation.y+Math.PI*3)%TWO_PI)-Math.PI;
+        t.mesh.rotation.y += clamp(diff,-dt*5,dt*5);
+        if (meters < .001 && red && stop >= -1e-6) t.speed = 0;
+      } else t.speed = 0;
+      const d = distance(p,this.carPosition);
+      if (!this.onFoot && d < 3.6 && Math.abs(p.x-this.carPosition.x) < 2 && Math.abs(p.z-this.carPosition.z) < 4.2) {
+        this.impact(Math.min(15,4+Math.abs(this.speed)*.18)); this.speed *= -.24; t.stopped = 2;
+        this.carPosition.x += this.carPosition.x > p.x ? .85 : -.85;
+      } else if (d < 5.8 && Math.abs(this.speed)>25 && !t.nearMiss && this.nearMissCooldown===0) {
+        t.nearMiss = true; this.nearMissCooldown = 2; this.save.cash += 75;
+        this.notify('아슬아슬했어요','+75원 · 안전 운전에 주의하세요','bonus'); this.syncSave();
+      }
+      if (d > 15) t.nearMiss = false;
+    }
+  }
+
+  groundPitch(p, heading) {
+    const dx = Math.sin(heading)*1.2, dz = Math.cos(heading)*1.2;
+    const front = sampleBHeight(this.mapProfile,p.x-dx,p.z-dz);
+    const rear = sampleBHeight(this.mapProfile,p.x+dx,p.z+dz);
+    // Off-surface samples at the edge are not cliffs under the wheels.
+    const bothOn = allowBPosition(this.mapProfile,p.x-dx,p.z-dz,{radius:0}) &&
+      allowBPosition(this.mapProfile,p.x+dx,p.z+dz,{radius:0});
+    return bothOn ? Math.atan2(front-rear,2.4) : 0;
+  }
+
+  findRoad(x, z, walk = false) {
+    if (isCandidateB(this.mapProfile)) return nearestHybridRoad(this.mapProfile,x,z,walk);
+    if (!isAdvancedMap(this.mapProfile)) return nearestRoad(x, z);
+    return nearestCandidateRoad(walk ? this.mapProfile.walkNetwork : this.mapProfile.network, x, z, { walk });
+  }
+
+  findRoute(from, to, walk = false) {
+    if (isCandidateB(this.mapProfile)) return routeHybrid(this.mapProfile,from,to,walk);
+    if (!isAdvancedMap(this.mapProfile)) return roadRoute(from, to);
+    return roadRouteCandidate(walk ? this.mapProfile.walkNetwork : this.mapProfile.network, from, to, { walk });
+  }
+
   setWanted(level) {
     this.wanted = clamp(level, 0, 5); this.escapeTimer = 0; this.bustedTimer = 0; this.pursuitTime = 0;
     if (this.wanted && this.police.length < Math.min(level + 1, 4)) {
       for (let i = this.police.length; i < Math.min(level + 1, 4); i++) {
         const mesh = createTrafficCar('#303b3c', true);
         const p = this.getPosition();
-        const spawn = nearestRoad(p.x + (i % 2 ? 90 : -90), p.z + 90 + i * 35);
-        mesh.position.set(spawn.x, .03, spawn.z); mesh.rotation.y = spawn.heading; this.scene.add(mesh);
+        let spawn = this.findRoad(p.x + (i % 2 ? 90 : -90), p.z + 90 + i * 35);
+        if (!spawn && isCandidateB(this.mapProfile)) {
+          const gateway = featureAtBPoint(this.mapProfile,p.x,p.z,{walk:true})?.gatewayInner;
+          if (gateway) spawn = this.findRoad(gateway.x + (i%2 ? 20 : -20),gateway.z);
+        }
+        if (!spawn) { disposeScene(mesh); continue; }
+        mesh.position.set(spawn.x, .03+(isCandidateB(this.mapProfile)?sampleBHeight(this.mapProfile,spawn.x,spawn.z):0), spawn.z); mesh.rotation.y = spawn.heading; this.scene.add(mesh);
         this.police.push({ mesh, heading: spawn.heading, speed: 14, route: [], routeTime: 0 });
       }
       this.notify('포트 모로 경찰', '순찰차가 추적합니다. 시야를 끊으세요.', 'police');
@@ -581,18 +777,50 @@ export default class GameEngine {
     const target = this.getPosition(); let closest = Infinity;
     for (const p of this.police) {
       const d = distance(p.mesh.position, target); closest = Math.min(closest, d);
-      if (this.time - p.routeTime > 2) {
-        p.route = roadRoute(p.mesh.position, target); p.routeTime = this.time;
-        while (p.route.length > 1 && distance(p.mesh.position, p.route[0]) < 12) p.route.shift();
+      if (isAdvancedMap(this.mapProfile)) {
+        // Police follow the same connected vehicle network; they do not cut directly
+        // across buildings or follow a player into a pedestrian passage.
+        if (this.time - p.routeTime > 1.1 || p.routeTime === 0) {
+          p.route = this.findRoute(p.mesh.position,target,false); p.routeTime = this.time;
+        }
+        while (p.route.length && distance(p.mesh.position,p.route[0]) < .55) p.route.shift();
+        const next = p.route[0];
+        if (next) {
+          const before = isCandidateB(this.mapProfile) ? p.mesh.position.clone() : null;
+          const length = distance(p.mesh.position,next);
+          const desired = Math.atan2(-(next.x-p.mesh.position.x),-(next.z-p.mesh.position.z));
+          const diff = ((desired-p.heading+Math.PI*3)%TWO_PI)-Math.PI;
+          p.heading += clamp(diff,-dt*5,dt*5);
+          const piece = nearestPiece(this.mapProfile.network,p.mesh.position.x,p.mesh.position.z);
+          const cap = {blvd:23,street:18,lane:12,alley:5.55}[piece?.road.cls] || 9;
+          p.speed = lerp(p.speed, Math.min(cap, Math.abs(diff)>.65 ? 5.55 : cap), dt*2);
+          const step = Math.min(length,p.speed*dt);
+          if (length > 1e-6) {
+            p.mesh.position.x += (next.x-p.mesh.position.x)/length*step;
+            p.mesh.position.z += (next.z-p.mesh.position.z)/length*step;
+          }
+          this.resolveCollisions(p.mesh.position,1.1,false,true);
+          if (before) {
+            if (constrainBMotion(this.mapProfile,before,p.mesh.position,{radius:1.1})) p.speed=0;
+            p.mesh.position.y=.03+sampleBHeight(this.mapProfile,p.mesh.position.x,p.mesh.position.z);
+            p.mesh.rotation.order='YXZ'; p.mesh.rotation.x=this.groundPitch(p.mesh.position,p.heading);
+          }
+        } else p.speed = 0;
+        p.mesh.rotation.y = p.heading;
+      } else {
+        if (this.time - p.routeTime > 2) {
+          p.route = roadRoute(p.mesh.position, target); p.routeTime = this.time;
+          while (p.route.length > 1 && distance(p.mesh.position, p.route[0]) < 12) p.route.shift();
+        }
+        if (p.route.length > 1 && distance(p.mesh.position, p.route[0]) < 10) p.route.shift();
+        const next = d < 23 ? target : p.route[0] || target;
+        const desired = Math.atan2(-(next.x - p.mesh.position.x), -(next.z - p.mesh.position.z));
+        let diff = ((desired - p.heading + Math.PI * 3) % TWO_PI) - Math.PI;
+        p.heading = ((p.heading + clamp(diff, -dt * 1.7, dt * 1.7) + Math.PI * 3) % TWO_PI) - Math.PI;
+        p.speed = lerp(p.speed, (this.wanted > 1 ? 27 : 23) * (Math.abs(diff) > .65 ? .5 : 1), dt * 2);
+        p.mesh.position.x -= Math.sin(p.heading) * p.speed * dt; p.mesh.position.z -= Math.cos(p.heading) * p.speed * dt;
+        this.resolveCollisions(p.mesh.position, 1.1, false); p.mesh.rotation.y = p.heading;
       }
-      if (p.route.length > 1 && distance(p.mesh.position, p.route[0]) < 10) p.route.shift();
-      const next = d < 23 ? target : p.route[0] || target;
-      const desired = Math.atan2(-(next.x - p.mesh.position.x), -(next.z - p.mesh.position.z));
-      let diff = ((desired - p.heading + Math.PI * 3) % TWO_PI) - Math.PI;
-      p.heading = ((p.heading + clamp(diff, -dt * 1.7, dt * 1.7) + Math.PI * 3) % TWO_PI) - Math.PI;
-      p.speed = lerp(p.speed, (this.wanted > 1 ? 27 : 23) * (Math.abs(diff) > .65 ? .5 : 1), dt * 2);
-      p.mesh.position.x -= Math.sin(p.heading) * p.speed * dt; p.mesh.position.z -= Math.cos(p.heading) * p.speed * dt;
-      this.resolveCollisions(p.mesh.position, 1.1, false); p.mesh.rotation.y = p.heading;
       const lights = p.mesh.userData.lights;
       lights[0].visible = Math.sin(this.time * 13) > 0; lights[1].visible = !lights[0].visible;
       if (d < 3.6 && !this.onFoot) { this.impact(3.2); this.speed *= .985; }
@@ -618,6 +846,11 @@ export default class GameEngine {
   }
 
   buildingBlocks(a, b) {
+    if (isAdvancedMap(this.mapProfile)) {
+      const index = this.buildingIndex ||= createColliderIndex(this.world.colliders);
+      return Boolean(segmentHits(index,a,b,.05)) ||
+        (isCandidateB(this.mapProfile) && Boolean(orientedSegmentHits(this.orientedIndex ||= createColliderIndex(this.world.orientedColliders || []),a,b,.05)));
+    }
     for (const box of this.world.colliders) {
       let tMin = 0, tMax = 1;
       for (const [axis, lo, hi] of [['x', 'minX', 'maxX'], ['z', 'minZ', 'maxZ']]) {
@@ -638,6 +871,7 @@ export default class GameEngine {
     this.audio.start(); this.setWanted(0); this.onFoot = false; this.person.visible = false;
     this.carPosition.set(definition.start.x, .03, definition.start.z); this.heading = definition.start.heading;
     this.car.position.copy(this.carPosition); this.car.rotation.y = this.heading;
+    if (isCandidateB(this.mapProfile)) this.car.rotation.x = 0;
     this.speed = 0; this.sideSpeed = 0; this.health = 100; this.nitro = 100; this.intro = false;
     this.mission = { ...definition, stage: 0, remaining: definition.time, elapsed: 0, countdown: 3.2, started: false };
     this.waypoint = null; this.setPaused(false);
@@ -713,7 +947,7 @@ export default class GameEngine {
     const p = this.mission?.checkpoints[this.mission.stage];
     const target = p ? { x: p[0], z: p[1] } : this.waypoint;
     this.marker.visible = !!target;
-    if (target) this.marker.position.set(target.x, 0, target.z);
+    if (target) this.marker.position.set(target.x, isCandidateB(this.mapProfile)?sampleBHeight(this.mapProfile,target.x,target.z,{walk:this.onFoot}):0, target.z);
     const color = MARKER_COLORS[missionMarkerKind(this.mission) || 'waypoint'];
     this.markerRing.material.color.set(color);
     this.markerBeam.material.uniforms.tint.value.set(color);
@@ -724,15 +958,29 @@ export default class GameEngine {
   }
 
   refreshRoute() {
-    if (!this.target) { this.routeMesh.count = 0; this.routePoints = []; return; }
-    const pos = this.getPosition(); const standard = roadRoute(pos, this.target);
-    const route = this.delivery?.routeFor(pos, standard) || standard; this.routePoints = [{ x: pos.x, z: pos.z }, ...route];
+    if (!this.target) { this.routeMesh.count = 0; this.routePoints = []; this.routeUnavailable = false; return; }
+    const pos = this.getPosition(); const standard = this.findRoute(pos, this.target, this.onFoot);
+    const route = this.delivery?.routeFor(pos, standard) || standard;
+    // Candidate routing returns a safely projected first point instead of drawing
+    // a diagonal across an off-road starting block. Delivery's authored 7m
+    // curve is the one explicitly protected non-orthogonal road; join it only
+    // from that curve or through the actual vehicle/pedestrian graph.
+    if (isAdvancedMap(this.mapProfile)) {
+      if (route !== standard && route.length) {
+        const prefix = projectShortcut(pos).distance <= HARBOR.width / 2 + 1 ?
+          [{x:pos.x,z:pos.z}] : this.findRoute(pos,route[0],this.onFoot);
+        this.routePoints = prefix.length ? [...prefix,...route] : standard;
+      } else this.routePoints = route;
+    } else this.routePoints = [{ x: pos.x, z: pos.z }, ...route];
+    this.routeUnavailable = isAdvancedMap(this.mapProfile) && !this.routePoints.length;
     const object = new THREE.Object3D(); let count = 0;
     for (let i = 1; i < this.routePoints.length; i++) {
       const a = this.routePoints[i - 1], b = this.routePoints[i], length = distance(a, b);
       for (let t = 7; t < length && count < 180; t += 11) {
-        object.position.set(lerp(a.x, b.x, t / length), .045, lerp(a.z, b.z, t / length));
-        object.rotation.set(-Math.PI / 2, 0, Math.atan2(-(b.x - a.x), -(b.z - a.z)));
+        const x=lerp(a.x,b.x,t/length),z=lerp(a.z,b.z,t/length);
+        object.position.set(x,.045+(isCandidateB(this.mapProfile)?sampleBHeight(this.mapProfile,x,z,{walk:this.onFoot}):0),z);
+        const grade=isCandidateB(this.mapProfile) ? Math.atan2(sampleBTerrainHeight(this.mapProfile,x,z-1)-sampleBTerrainHeight(this.mapProfile,x,z+1),2):0;
+        object.rotation.set(-Math.PI/2+grade,0,Math.atan2(-(b.x-a.x),-(b.z-a.z)));
         object.scale.set(1.4, 1.4, 1.4); object.updateMatrix(); this.routeMesh.setMatrixAt(count++, object.matrix);
       }
     }
@@ -741,8 +989,10 @@ export default class GameEngine {
 
   setWaypoint(x, z) {
     if (this.mission) { this.notify('심부름 진행 중', '현재 심부름을 마치거나 취소한 뒤 목적지를 정하세요.', 'info'); return false; }
-    const point = nearestRoad(x, z); this.waypoint = { x: point.x, z: point.z }; this.updateMarker(); this.refreshRoute();
-    this.notify('목적지 설정', '표시된 경로를 따라가세요.', 'info'); return true;
+    const point = this.findRoad(x,z,this.onFoot);
+    if (!point) { this.notify('접근할 수 없는 길','다른 목적지를 선택하세요.','info'); return false; }
+    this.waypoint = { x: point.x, z: point.z }; this.updateMarker(); this.refreshRoute();
+    this.notify('목적지 설정', this.routeUnavailable ? '연결된 경로가 없습니다.' : '표시된 경로를 따라가세요.', 'info'); return true;
   }
   clearWaypoint() { this.waypoint = null; this.updateMarker(); this.refreshRoute(); }
 
@@ -753,21 +1003,49 @@ export default class GameEngine {
       this.onFoot = true; this.speed = 0; this.sideSpeed = 0;
       this.footPosition.copy(this.carPosition).add(new THREE.Vector3(Math.cos(this.heading) * -2.2, 0, Math.sin(this.heading) * 2.2));
       this.resolveCollisions(this.footPosition, .4, false); this.footHeading = this.heading;
-      this.person.position.copy(this.footPosition); this.person.visible = true; this.person.rotation.y = this.heading;
+      if (isCandidateB(this.mapProfile)) {
+        if (!allowBPosition(this.mapProfile,this.footPosition.x,this.footPosition.z,{walk:true,radius:.4})) {
+          this.footPosition.copy(this.carPosition).add(new THREE.Vector3(Math.cos(this.heading)*2.2,0,-Math.sin(this.heading)*2.2));
+          this.resolveCollisions(this.footPosition,.4,false);
+          if (!allowBPosition(this.mapProfile,this.footPosition.x,this.footPosition.z,{walk:true,radius:.4})) {
+            this.footPosition.copy(this.carPosition);
+            // The old vehicle envelope is 5m wider than the walking envelope.
+            // If stopped at the rim, step inward instead of marooning the walker.
+            if (inCandidateCore(this.carPosition.x,this.carPosition.z)) {
+              this.footPosition.x=clamp(this.footPosition.x,-585,585);
+              this.footPosition.z=clamp(this.footPosition.z,-585,585);
+            }
+            this.resolveCollisions(this.footPosition,.4,false);
+            if (!allowBPosition(this.mapProfile,this.footPosition.x,this.footPosition.z,{walk:true,radius:.4}) ||
+                distance(this.footPosition,this.carPosition)>6) {
+              this.onFoot=false; this.notify('내릴 공간이 없습니다','차량을 안전한 곳에 세운 뒤 내리세요.','info'); return;
+            }
+          }
+        }
+        this.footPosition.y=.03+sampleBHeight(this.mapProfile,this.footPosition.x,this.footPosition.z,{walk:true});
+      }
+      this.person.position.copy(this.footPosition);
+      if (isCandidateB(this.mapProfile)) this.person.position.y=this.footPosition.y+.25;
+      this.person.visible = true; this.person.rotation.y = this.heading;
       this.notify('잠시 걸어보세요', 'WASD 이동 · SHIFT 달리기 · E 차량 탑승', 'info');
     } else {
       if (distance(this.footPosition, this.carPosition) > 6) { this.notify('차량이 근처에 있습니다', '차에 가까이 이동한 뒤 E를 누르세요.', 'info'); return; }
       this.onFoot = false; this.person.visible = false; this.notify('다시 운전대를 잡았습니다', '도시를 자유롭게 누벼 보세요.', 'info');
     }
     this.cancelDrivingInput(); this.race?.interrupt();
-    this.intro = false; this.emitHud();
+    this.intro = false;
+    if (isAdvancedMap(this.mapProfile)) this.refreshRoute();
+    this.emitHud();
   }
 
   recover(notify = true) {
     this.motionRevision++; this.cancelDrivingInput(); this.race?.interrupt();
-    const point = nearestRoad(this.carPosition.x, this.carPosition.z);
-    this.carPosition.set(point.x, .03, point.z); this.heading = point.heading; this.speed = 0; this.sideSpeed = 0;
+    let point = this.findRoad(this.carPosition.x, this.carPosition.z);
+    if (!point && isCandidateB(this.mapProfile)) point=nearestCandidateRoad(this.mapProfile.network,this.carPosition.x,this.carPosition.z);
+    if (!point) return;
+    this.carPosition.set(point.x, .03+(isCandidateB(this.mapProfile)?sampleBHeight(this.mapProfile,point.x,point.z):0), point.z); this.heading = point.heading; this.speed = 0; this.sideSpeed = 0;
     this.car.position.copy(this.carPosition); this.car.rotation.y = this.heading;
+    if (isCandidateB(this.mapProfile)) { this.car.rotation.order='YXZ'; this.car.rotation.x=this.groundPitch(this.carPosition,this.heading); }
     this.onFoot = false; this.person.visible = false; this.health = Math.max(this.health, 40); this.intro = false;
     this.delivery?.resetMotion(true);
     this.cameraHeading = this.heading; this.refreshRoute();
@@ -855,11 +1133,30 @@ export default class GameEngine {
       CAMERA_TARGET.set(p.x + Math.sin(h) * followDistance + Math.cos(h) * side, p.y + height + (portrait ? 1 : 0), p.z + Math.cos(h) * followDistance - Math.sin(h) * side);
       LOOK_TARGET.set(p.x - Math.sin(h) * 12, p.y + (portrait ? -1.6 : 1.65), p.z - Math.cos(h) * 12);
     }
+    const candidateCamera = isAdvancedMap(this.mapProfile);
+    let anchor, index;
+    if (candidateCamera) {
+      anchor = { x:p.x, y:p.y+(this.onFoot?1.55:1.45), z:p.z };
+      index = this.buildingIndex ||= createColliderIndex(this.world.colliders);
+      let safe = cameraSafePoint(index,anchor,CAMERA_TARGET);
+      if (isCandidateB(this.mapProfile)) safe=orientedCameraSafePoint(this.orientedIndex ||= createColliderIndex(this.world.orientedColliders || []),anchor,safe);
+      CAMERA_TARGET.set(safe.x,safe.y,safe.z);
+    }
     this.camera.position.lerp(CAMERA_TARGET, 1 - Math.exp(-dt * 5));
     if (!this.look) this.look = LOOK_TARGET.clone(); this.look.lerp(LOOK_TARGET, 1 - Math.exp(-dt * 7));
     if (this.shake > 0 && !this.save.settings.reducedMotion) {
       this.camera.position.x += (this.random() - .5) * this.shake; this.camera.position.y += (this.random() - .5) * this.shake;
       this.shake *= Math.exp(-dt * 7);
+    }
+    if (candidateCamera) {
+      let safe = cameraSafePoint(index,anchor,this.camera.position);
+      if (isCandidateB(this.mapProfile)) {
+        safe=orientedCameraSafePoint(this.orientedIndex ||= createColliderIndex(this.world.orientedColliders || []),anchor,safe);
+        // Prevent the camera dipping through a nearby elevated road while its
+        // follow target eases up a grade.
+        safe={...safe,y:Math.max(safe.y,sampleBTerrainHeight(this.mapProfile,safe.x,safe.z)+.8)};
+      }
+      this.camera.position.set(safe.x,safe.y,safe.z);
     }
     this.camera.lookAt(this.look);
     const fov = this.onFoot ? 54 : this.boosting && !this.save.settings.reducedMotion ? 63 : 53 + Math.abs(this.speed) * .07;
@@ -871,8 +1168,11 @@ export default class GameEngine {
   addTireMarks() {
     const object = new THREE.Object3D();
     for (const side of [-1, 1]) {
-      object.position.set(this.carPosition.x + Math.cos(this.heading) * side * .82 + Math.sin(this.heading) * 1.3, .024, this.carPosition.z - Math.sin(this.heading) * side * .82 + Math.cos(this.heading) * 1.3);
-      object.rotation.set(-Math.PI / 2, 0, -this.heading); object.updateMatrix();
+      const x=this.carPosition.x+Math.cos(this.heading)*side*.82+Math.sin(this.heading)*1.3;
+      const z=this.carPosition.z-Math.sin(this.heading)*side*.82+Math.cos(this.heading)*1.3;
+      object.position.set(x,.024+(isCandidateB(this.mapProfile)?sampleBHeight(this.mapProfile,x,z):0),z);
+      const grade=isCandidateB(this.mapProfile)?Math.atan2(sampleBTerrainHeight(this.mapProfile,x,z-1)-sampleBTerrainHeight(this.mapProfile,x,z+1),2):0;
+      object.rotation.set(-Math.PI/2+grade,0,-this.heading); object.updateMatrix();
       this.tireMarks.setMatrixAt(this.tireIndex % 280, object.matrix); this.tireIndex++;
     }
     this.tireMarks.count = Math.min(this.tireIndex, 280); this.tireMarks.instanceMatrix.needsUpdate = true;
@@ -887,15 +1187,24 @@ export default class GameEngine {
   notify(title, message, type = 'info') {
     this.callbacks.onNotify({ id: performance.now(), title, message, type });
   }
-  persist() { this.save.distance = this.totalDistance; return writeSave(this.save); }
+  persist() { this.save.distance = this.totalDistance; return writeSave(this.save, this.mapProfile?.saveKey); }
   syncSave() { this.persist(); this.callbacks.onSave({ ...this.save, owned: [...this.save.owned], completed: [...this.save.completed], settings: { ...this.save.settings } }); }
 
   emitHud() {
     const pos = this.getPosition(); const district = districtAt(pos.x, pos.z); const m = this.mission;
+    const candidate = isAdvancedMap(this.mapProfile);
+    const road = candidate && nearestPiece(this.onFoot ? this.mapProfile.walkNetwork : this.mapProfile.network,pos.x,pos.z);
+    let displayDistrict = road?.road?.name ? { ...district, street: road.road.name } : district;
+    const feature = isCandidateB(this.mapProfile) && !inCandidateCore(pos.x,pos.z,this.onFoot)
+      ? featureAtBPoint(this.mapProfile,pos.x,pos.z,{walk:this.onFoot}) : null;
+    if (feature) {
+      const nearest=nearestFlexibleRoad(feature.network,pos.x,pos.z,{walk:this.onFoot});
+      displayDistrict={...district,name:feature.label,street:feature.roads.find(r=>r.id===nearest?.roadId)?.name||feature.label};
+    }
     this.callbacks.onHud({
       speed: Math.round(Math.abs(this.speed) * 3.6), gear: this.speed < -.7 ? 'R' : Math.abs(this.speed) < .7 ? 'N' : String(Math.min(6, Math.floor(Math.abs(this.speed) / 10) + 1)),
       health: this.health, nitro: this.nitro, wanted: this.wanted, escaping: this.escapeTimer > .5, escapeProgress: Math.min(1, this.escapeTimer / 13), bustedProgress: this.bustedTimer / 8,
-      distance: this.totalDistance, district, position: { x: pos.x, z: pos.z }, heading: this.onFoot ? this.footHeading : this.heading,
+      distance: this.totalDistance, district: displayDistrict, ...(candidate ? { mapProfileId: this.mapProfile.id, routeUnavailable: Boolean(this.routeUnavailable) } : {}), position: { x: pos.x, z: pos.z }, heading: this.onFoot ? this.footHeading : this.heading,
       targetDistance: this.target ? Math.round(distance(pos, this.target)) : 0, target: this.target, route: this.routePoints,
       onFoot: this.onFoot, nearCar: this.onFoot && distance(this.footPosition, this.carPosition) < 6,
       carPosition: { x: this.carPosition.x, z: this.carPosition.z }, boosting: this.boosting, moving: !this.intro,
