@@ -137,7 +137,7 @@ export default function App() {
     </header>
 
     <div className={`hud-layer ${panel ? 'obscured' : ''}`}>
-      <div className="session-strip"><div className="session-mode"><span className="status-dot" /><span>{mapProfile.id === 'a' ? (hud.mission ? '후보 A · 심부름' : '후보 A · 프리뷰') : (hud.mission ? '심부름 중' : '자유 주행')}</span><i /><span className="session-name">{mapProfile.id === 'a' ? <a href="?" aria-label="기존 지도에서 다시 시작">기존 지도 돌아가기</a> : '1인 세션'}</span></div><div className="world-weather"><Sun size={17} /><span>{save.settings.time === 'night' ? '22:16' : save.settings.time === 'day' ? '13:24' : '18:42'}</span><i /><span>27°C</span></div></div>
+      <div className="session-strip"><div className="session-mode"><span className="status-dot" /><span>{mapProfile.id === 'b' ? (hud.mission ? '후보 A+B · 심부름' : '후보 A+B · 프리뷰') : mapProfile.id === 'a' ? (hud.mission ? '후보 A · 심부름' : '후보 A · 프리뷰') : (hud.mission ? '심부름 중' : '자유 주행')}</span><i /><span className="session-name">{mapProfile.id === 'b' ? <a href="?map=a" aria-label="후보 A 지도에서 다시 시작">후보 A로 돌아가기</a> : mapProfile.id === 'a' ? <a href="?" aria-label="기존 지도에서 다시 시작">기존 지도 돌아가기</a> : '1인 세션'}</span></div><div className="world-weather"><Sun size={17} /><span>{save.settings.time === 'night' ? '22:16' : save.settings.time === 'day' ? '13:24' : '18:42'}</span><i /><span>27°C</span></div></div>
 
       <div className="upper-left-content">
         <div className={`location-heading ${hud.moving ? 'location-compact' : ''}`}><p className="eyebrow"><span className="line-mark" /> 환영합니다</p><h1>포트 모로<span>.</span></h1><p className="city-tagline">거리마다 이야기가 흐릅니다.</p></div>
