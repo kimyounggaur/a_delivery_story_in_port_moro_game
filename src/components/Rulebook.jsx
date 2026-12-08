@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, BookOpen, ListBullets, MagnifyingGlass, X } from '@phosphor-icons/react';
-import { RULEBOOK_SECTIONS, CANDIDATE_DISTRICT_DETAILS } from '../game/rulebookContent.js';
+import { RULEBOOK_SECTIONS, CANDIDATE_DISTRICT_DETAILS, CANDIDATE_B_DISTRICT_DETAILS } from '../game/rulebookContent.js';
 import { searchRulebook } from '../game/rulebookSearch.js';
 
 const entryTotal = RULEBOOK_SECTIONS.reduce((count, section) => count + section.entries.length, 0);
@@ -29,7 +29,8 @@ function ChapterNav({ sectionId, onSelect }) {
   );
 }
 
-function EntryCard({ entry, candidate = false }) {
+function EntryCard({ entry, mapId }) {
+  const districtDetails = mapId === 'b' ? CANDIDATE_B_DISTRICT_DETAILS : mapId === 'a' ? CANDIDATE_DISTRICT_DETAILS : [];
   const imageUrl = entry.illustration
     ? import.meta.env.BASE_URL + 'rulebook/' + entry.illustration + '.webp'
     : null;
@@ -47,7 +48,7 @@ function EntryCard({ entry, candidate = false }) {
       )}
       <div className="rulebook-body-copy">
         {entry.body.map((paragraph, index) => <p key={index}>{paragraph}</p>)}
-        {candidate && entry.id === 'districts' && CANDIDATE_DISTRICT_DETAILS.map((paragraph, index) => <p key={'candidate-' + index}>{paragraph}</p>)}
+        {entry.id === 'districts' && districtDetails.map((paragraph, index) => <p key={'candidate-' + index}>{paragraph}</p>)}
         {entry.steps?.length > 0 && (
           <ol className="rulebook-steps">{entry.steps.map((step, index) => <li key={index}>{step}</li>)}</ol>
         )}
@@ -217,7 +218,7 @@ export default function Rulebook({ onClose, mapId = 'classic' }) {
                   {activeSection.entries.map(entry => <button type="button" key={entry.id} onClick={() => setFocusEntry({ id: entry.id })}>{entry.title}<ArrowRight size={13} aria-hidden="true" /></button>)}
                 </div>
                 <div className="rulebook-entries">
-                  {activeSection.entries.map(entry => <EntryCard key={entry.id} entry={entry} candidate={mapId === 'a'} />)}
+                  {activeSection.entries.map(entry => <EntryCard key={entry.id} entry={entry} mapId={mapId} />)}
                 </div>
                 <div className="rulebook-prev-next">
                   {RULEBOOK_SECTIONS.indexOf(activeSection) > 0 && (

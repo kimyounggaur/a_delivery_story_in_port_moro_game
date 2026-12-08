@@ -217,7 +217,7 @@ export class MissionVisuals {
     if (!this.group.visible) return;
 
     const signs = this.models.get(this.kind) || [];
-    const candidate = this.profile?.id === 'a';
+    const candidate = this.profile?.id === 'a' || this.profile?.id === 'b';
     const placed = [];
     signs.forEach((sign, index) => {
       if (candidate) {

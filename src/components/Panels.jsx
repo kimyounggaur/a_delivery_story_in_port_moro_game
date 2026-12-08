@@ -2,7 +2,7 @@ import CourierPreview from './CourierPreview.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ArrowRight, X, FlagCheckered, Briefcase, Package, Check, Lock, MapPin, CaretRight, CarProfile, Wrench, SpeakerHigh, MusicNotes, Sun, Moon, GameController, SteeringWheel, Compass, Gauge, Sparkle, Clock, CheckCircle, ArrowCounterClockwise, Minus, Plus, Crosshair, Keyboard, Diamond, Trophy, Buildings, PaintBrush, ShieldCheck, Path, WarningCircle } from '@phosphor-icons/react';
 import { MISSIONS, VEHICLES, PAINTS, money, clockTime } from '../game/data.js';
-import { drawMap } from '../game/mapDrawing.js';
+import { drawMap, mapCanvasToWorld } from '../game/mapDrawing.js';
 import { MissionArt, MissionMarkerGuide, ParcelIcon } from './MissionArt.jsx';
 
 const ICONS = { bag: Briefcase, flag: FlagCheckered, package: Package };
@@ -80,30 +80,70 @@ export function GaragePanel({ save, hud, engine, onClose }) {
   </PanelFrame>;
 }
 
+const additiveMapSelections = [
+  ['all', '전체 A+B'], ['coast', '해안 곡선로'], ['hill', '언덕 계단길'], ['diagonal', '부분 대각로'],
+];
+
+function AdditiveMapSelector({ profile }) {
+  return <section aria-label="후보 B 확장 기능" style={{ padding: '8px 24px 14px', flexShrink: 0 }}>
+    <p className="eyebrow">확장 구역 비교 · 후보 A 유지</p>
+    <div className="segmented-control" role="group" aria-label="후보 B 개별 기능 보기" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(104px, 1fr))', marginTop: 7 }}>
+      {additiveMapSelections.map(([id, name]) => <button type="button" key={id} className={profile.feature === id ? 'selected' : ''} aria-pressed={profile.feature === id}
+        onClick={() => { if (profile.feature !== id) window.location.assign('?map=b&feature=' + id); }}>{name}</button>)}
+    </div>
+    <p className="map-help" style={{ margin: '5px 0 0' }}>구역을 바꾸면 별도 검증 세션으로 다시 시작합니다. 확장 목적지는 지도 아래에서 선택하세요.</p>
+  </section>;
+}
+
+function AdditiveMapWaypoints({ profile, hud, engine }) {
+  return <section aria-label="후보 B 확장 목적지" style={{ padding: '16px 24px', borderTop: '1px solid #dea7a029', flexShrink: 0 }}>
+    <p className="eyebrow">확장 목적지 · {profile.feature === 'all' ? '전체' : '선택 구역'}</p>
+    {!hud.onFoot && <p className="map-help" style={{ margin: '5px 0' }}>도보 전용 목적지는 차량에서 내린 후 선택할 수 있습니다.</p>}
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 210px), 1fr))', gap: '16px' }}>
+      {profile.bFeatures.map(feature => <div key={feature.key} style={{ marginTop: 12 }}>
+        <p className="eyebrow">{feature.label}</p>
+        <div className="location-list" style={{ display: 'flex', flexDirection: 'column' }}>
+          {feature.waypoints.map(point => <button type="button" key={point.label} disabled={point.walk && !hud.onFoot}
+            style={point.walk && !hud.onFoot ? { opacity: .45, cursor: 'not-allowed' } : undefined}
+            onClick={() => engine?.setWaypoint(point.x, point.z)}>
+            <MapPin size={18} /><span>{point.label}</span><ArrowUpRight size={15} />
+          </button>)}
+        </div>
+      </div>)}
+    </div>
+    <button type="button" className="text-button" style={{ marginTop: 12 }} onClick={() => window.location.assign('?map=a')}><ArrowCounterClockwise size={15} /> 후보 A로 돌아가기</button>
+  </section>;
+}
+
 export function MapPanel({ hud, engine, onClose, onMissions }) {
   const canvas = useRef(null); const [zoom, setZoom] = useState(1);
-  const candidate = engine?.mapProfile?.id === 'a';
+  const profile = engine?.mapProfile;
+  const additive = profile?.id === 'b';
+  const candidate = profile?.id === 'a' || additive;
   useEffect(() => {
     drawMap(canvas.current, hud, engine?.world?.mapBuildings, { expanded: true, zoom, profile: engine?.mapProfile });
   }, [hud, engine, zoom]);
   const waypoint = event => {
+    const { width, height } = canvas.current;
     const rect = canvas.current.getBoundingClientRect();
     const fit = getComputedStyle(canvas.current).objectFit;
-    const ratio = fit === 'cover' ? Math.max(rect.width / 900, rect.height / 640) : Math.min(rect.width / 900, rect.height / 640);
-    const left = rect.left + (rect.width - 900 * ratio) / 2, top = rect.top + (rect.height - 640 * ratio) / 2;
+    const ratio = fit === 'cover' ? Math.max(rect.width / width, rect.height / height) : Math.min(rect.width / width, rect.height / height);
+    const left = rect.left + (rect.width - width * ratio) / 2, top = rect.top + (rect.height - height * ratio) / 2;
     const x = (event.clientX - left) / ratio, y = (event.clientY - top) / ratio;
-    if (x < 0 || y < 0 || x > 900 || y > 640) return;
-    const scale = 640 / 1290 * zoom;
-    engine?.setWaypoint((x - 450) / scale, (y - 320) / scale);
+    if (x < 0 || y < 0 || x > width || y > height) return;
+    const point = mapCanvasToWorld(canvas.current, hud, x, y, { expanded: true, zoom, profile });
+    engine?.setWaypoint(point.x, point.z);
   };
-  return <PanelFrame eyebrow="포트 모로 / 안쪽 항구" title="도시를 누벼 보세요" onClose={onClose} className="map-panel" actions={<span className="map-status"><span className="status-dot" /> {candidate ? '후보 A 지도' : '실시간 지도'}</span>}>
-    <div className="full-map-layout"><div className="full-map"><canvas ref={canvas} width="900" height="640" onClick={waypoint} aria-label="도시 지도. 거리를 눌러 목적지를 정하세요." /><span className="full-map-north">북 <span>↑</span></span><div className="map-zoom"><button onClick={() => setZoom(z => Math.min(2, z + .25))} aria-label="지도 확대"><Plus size={17} /></button><button onClick={() => setZoom(z => Math.max(.75, z - .25))} aria-label="지도 축소"><Minus size={17} /></button><button onClick={() => setZoom(1)} aria-label="지도 확대 및 축소 초기화"><Crosshair size={17} /></button></div><div className="map-coordinates">{Math.abs(hud.position.x).toFixed(2)}° {hud.position.x > 0 ? '동' : '서'}<span>/</span>{Math.abs(hud.position.z).toFixed(2)}° {hud.position.z > 0 ? '남' : '북'}</div></div>
-      <aside className="map-sidebar"><span className="eyebrow">현재 위치</span><h3>{hud.district.name.toLowerCase()}</h3><p>{hud.district.street}</p><div className="map-location-line"><MapPin size={17} /><span>{hud.target ? (candidate && hud.routeUnavailable ? '연결 경로를 찾을 수 없습니다' : `목적지까지 ${hud.targetDistance}m`) : '목적지를 선택하지 않았습니다'}</span></div><p className="map-help">{candidate ? '후보 A 미리보기 · 굵은 대로부터 좁은 골목까지 폭에 맞춰 표시됩니다. 초록색 샛길은 걸어서 이동할 때만 이용할 수 있습니다.' : '지도에서 거리를 눌러 경로를 만들거나 아래에서 목적지를 고르세요.'}</p>
+  return <PanelFrame eyebrow="포트 모로 / 안쪽 항구" title="도시를 누벼 보세요" onClose={onClose} className="map-panel" actions={<span className="map-status"><span className="status-dot" /> {additive ? '후보 A+B 지도' : candidate ? '후보 A 지도' : '실시간 지도'}</span>}>
+    {additive && <AdditiveMapSelector profile={profile} />}
+    <div className="full-map-layout"><div className="full-map"><canvas ref={canvas} width="900" height="640" style={additive ? { objectFit: 'contain' } : undefined} onClick={waypoint} aria-label="도시 지도. 거리를 눌러 목적지를 정하세요." /><span className="full-map-north">북 <span>↑</span></span><div className="map-zoom"><button onClick={() => setZoom(z => Math.min(2, z + .25))} aria-label="지도 확대"><Plus size={17} /></button><button onClick={() => setZoom(z => Math.max(.75, z - .25))} aria-label="지도 축소"><Minus size={17} /></button><button onClick={() => setZoom(1)} aria-label="지도 확대 및 축소 초기화"><Crosshair size={17} /></button></div><div className="map-coordinates">{Math.abs(hud.position.x).toFixed(2)}° {hud.position.x > 0 ? '동' : '서'}<span>/</span>{Math.abs(hud.position.z).toFixed(2)}° {hud.position.z > 0 ? '남' : '북'}</div></div>
+      <aside className="map-sidebar"><span className="eyebrow">현재 위치</span><h3>{hud.district.name.toLowerCase()}</h3><p>{hud.district.street}</p><div className="map-location-line"><MapPin size={17} /><span>{hud.target ? (candidate && hud.routeUnavailable ? '연결 경로를 찾을 수 없습니다' : `목적지까지 ${hud.targetDistance}m`) : '목적지를 선택하지 않았습니다'}</span></div><p className="map-help">{additive ? '후보 A에 추가된 검증용 구역입니다. 기존 도로망·심부름은 그대로, 해안 곡선로·언덕·부분 대각로를 비교합니다.' : candidate ? '후보 A 미리보기 · 굵은 대로부터 좁은 골목까지 폭에 맞춰 표시됩니다. 초록색 샛길은 걸어서 이동할 때만 이용할 수 있습니다.' : '지도에서 거리를 눌러 경로를 만들거나 아래에서 목적지를 고르세요.'}</p>
         <div className="location-list">{[['중심가', 6, -120, Buildings], ['스핀들 부두', -474, 0, Sun], ['종공 언덕', -234, -360, Diamond], ['인쇄공장 거리', 246, 120, PaintBrush]].map(([name, x, z, Icon]) => <button key={name} onClick={() => engine?.setWaypoint(x, z)}><Icon size={18} /><span>{name}</span><ArrowUpRight size={15} /></button>)}</div>
         {hud.target && !hud.mission && <button className="text-button" onClick={() => engine?.clearWaypoint()}><X size={14} /> 목적지 지우기</button>}
         <button className="secondary-button w-full map-jobs-button" onClick={onMissions}><Briefcase size={17} /> 심부름 찾기 <ArrowRight size={16} /></button><div className="map-legend" style={candidate ? { flexWrap: 'wrap', justifyContent: 'flex-start', rowGap: 7 } : undefined}><span><i className="legend-player" /> 나</span><span><i className="legend-job" /> 심부름</span><span><i className="legend-route" style={candidate && hud.onFoot ? { background: '#28695b', borderTop: '2px dashed #b5cbb8' } : undefined} /> {candidate && hud.onFoot ? '도보 경로' : '경로'}</span>{candidate && <><span><i className="legend-route" style={{ background: '#618576', borderTop: '2px dashed #b5cbb8' }} /> 도보 전용 샛길</span><span><i className="legend-job" style={{ background: '#d4b99a', transform: 'none' }} /> 광장·회차 마당</span></>}{hud.delivery?.shortcutRoute?.length > 1 && <span><i className="legend-shortcut" /> 지름길</span>}</div>
       </aside>
     </div>
+    {additive && <AdditiveMapWaypoints profile={profile} hud={hud} engine={engine} />}
     <div className="panel-footer"><span><MapPin size={13} /> 거리를 눌러 목적지 설정</span><span><Key>M</Key> 도시로 돌아가기</span></div>
   </PanelFrame>;
 }

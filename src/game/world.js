@@ -5,6 +5,7 @@ import { NETWORK, BLOCKS, BLOCK_NOTES } from './roads.js';
 import { halfWidthAt, roadRects } from './roadNetwork.js';
 import { createWorldRemaster } from './worldRemaster.js';
 import { planCandidateWorld, subtractParcel } from './candidateWorld.js';
+import { addCandidateBWorld } from './candidateBWorld.js';
 
 const boxGeo = new THREE.BoxGeometry(1, 1, 1);
 const cylinderGeo = new THREE.CylinderGeometry(1, 1, 1, 9);
@@ -155,7 +156,7 @@ function harborCornerGeometry(half, height) {
 
 export function createWorld(scene, onRemasterChange, profile) {
   // Profile A is opt-in; the original world and its seeded fingerprint stay exact.
-  const candidate = profile?.id === 'a' ? planCandidateWorld(profile) : null;
+  const candidate = (profile?.id === 'a' || profile?.id === 'b') ? planCandidateWorld(profile) : null;
   const vehicleBarriers = [], markerObstacles = [];
   const random = seededRandom(407);
   const mainBatch = new Batcher(candidate ? 360 : true), fallbackBatches = new Map();
@@ -687,9 +688,13 @@ export function createWorld(scene, onRemasterChange, profile) {
       markerObstacles.push({minX:p.x-.7,maxX:p.x+.7,minZ:p.z-.7,maxZ:p.z+.7});
     }
   }
+  // B only adds its peripheral meshes; A's generated geometry, placements, and collision boxes are unchanged.
+  const extension = profile?.id === 'b' ? addCandidateBWorld(group,profile.bFeatures,{asphaltTex,concreteTex,glassFacade,sandFacade,paleFacade}) : null;
+  if (extension) mapBuildings.push(...extension.mapBuildings);
   const remasterReady = remaster.load();
   return { group, colliders, mapBuildings, sky, ocean, lamps, trafficSignals, placements, remasterReady,
-    disposeRemaster: remaster.dispose, materials: { glassFacade, sandFacade, paleFacade }, vehicleBarriers, markerObstacles:candidate?markerObstacles:colliders, candidateStats:candidate?.stats };
+    disposeRemaster: remaster.dispose, materials: { glassFacade, sandFacade, paleFacade }, vehicleBarriers, markerObstacles:candidate?markerObstacles:colliders, candidateStats:candidate?.stats,
+    ...(extension ? {orientedColliders:extension.orientedColliders,bStats:extension.stats} : {}) };
 }
 
 export function createTrafficCar(color = '#a9aca1', police = false) {

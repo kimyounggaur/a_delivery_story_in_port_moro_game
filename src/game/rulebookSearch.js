@@ -1,5 +1,5 @@
 import { MISSIONS, PAINTS, VEHICLES } from './data.js';
-import { RULEBOOK_SECTIONS, CANDIDATE_DISTRICT_DETAILS } from './rulebookContent.js';
+import { RULEBOOK_SECTIONS, CANDIDATE_DISTRICT_DETAILS, CANDIDATE_B_DISTRICT_DETAILS } from './rulebookContent.js';
 
 // Alternate spellings and familiar names map to the relevant explanation.
 // Every displayed paragraph and caption is indexed separately below.
@@ -65,7 +65,7 @@ function field(value, weight, preview) {
 
 const missionById = new Map(MISSIONS.map((mission, i) => [mission.id, { mission, number: i + 1 }]));
 
-function createIndex(candidate = false) {
+function createIndex(mapId = 'classic') {
   return RULEBOOK_SECTIONS.flatMap(section => section.entries.map(entry => {
     const fields = [];
     const add = (value, weight, preview = '') => {
@@ -80,7 +80,10 @@ function createIndex(candidate = false) {
     add(entry.summary, 54);
     addEach(entry.steps, 42, 'detail');
     addEach(entry.body, 30, 'detail');
-    if (candidate && entry.id === 'districts') addEach(CANDIDATE_DISTRICT_DETAILS, 60, 'detail');
+    if (entry.id === 'districts') {
+      if (mapId === 'a') addEach(CANDIDATE_DISTRICT_DETAILS, 60, 'detail');
+      if (mapId === 'b') addEach(CANDIDATE_B_DISTRICT_DETAILS, 60, 'detail');
+    }
     add(entry.caption, 27, 'detail');
     add(entry.alt, 27, 'detail');
     add(entry.illustration, 20);
@@ -117,7 +120,8 @@ function createIndex(candidate = false) {
 }
 
 export const RULEBOOK_INDEX = createIndex();
-const CANDIDATE_RULEBOOK_INDEX = createIndex(true);
+const CANDIDATE_RULEBOOK_INDEX = createIndex('a');
+const CANDIDATE_B_RULEBOOK_INDEX = createIndex('b');
 
 function fieldScore(haystack, query, queryCompact) {
   if (!queryCompact) return 0;
@@ -170,7 +174,7 @@ export function searchRulebook(query, mapId = 'classic') {
   if (!/[\p{L}\p{N}↑↓←→]/u.test(queryCompact)) return [];
 
   const terms = [...new Set(components(normalized))];
-  return (mapId === 'a' ? CANDIDATE_RULEBOOK_INDEX : RULEBOOK_INDEX).flatMap(({ fields, ...entry }, order) => {
+  return (mapId === 'b' ? CANDIDATE_B_RULEBOOK_INDEX : mapId === 'a' ? CANDIDATE_RULEBOOK_INDEX : RULEBOOK_INDEX).flatMap(({ fields, ...entry }, order) => {
     const phraseScore = bestMatch(fields, normalized, queryCompact);
     const termScores = terms.map(term => bestMatch(fields, term, term));
     // A phrase includes punctuation/no-space spellings. Otherwise every word
