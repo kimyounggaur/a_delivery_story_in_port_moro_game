@@ -2,7 +2,7 @@ import CourierPreview from './CourierPreview.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ArrowRight, X, FlagCheckered, Briefcase, Package, Check, Lock, MapPin, CaretRight, CarProfile, Wrench, SpeakerHigh, MusicNotes, Sun, Moon, GameController, SteeringWheel, Compass, Gauge, Sparkle, Clock, CheckCircle, ArrowCounterClockwise, Minus, Plus, Crosshair, Keyboard, Diamond, Trophy, Buildings, PaintBrush, ShieldCheck, Path, WarningCircle } from '@phosphor-icons/react';
 import { MISSIONS, VEHICLES, PAINTS, money, clockTime } from '../game/data.js';
-import { drawMap } from './Minimap.jsx';
+import { drawMap } from '../game/mapDrawing.js';
 import { MissionArt, MissionMarkerGuide, ParcelIcon } from './MissionArt.jsx';
 
 const ICONS = { bag: Briefcase, flag: FlagCheckered, package: Package };

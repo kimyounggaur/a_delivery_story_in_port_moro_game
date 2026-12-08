@@ -1,6 +1,6 @@
 import { MUSIC_MISSIONS } from './music.js';
 
-export const WORLD = { min: -600, max: 600, spacing: 120, roadWidth: 34, ocean: -650 };
+export const WORLD = { min: -600, max: 600, ocean: -650 };
 export const SPAWN = { x: 6, z: 210, heading: 0 };
 export const SAVE_KEY = 'tramline-stories-v1';
 

@@ -1,0 +1,144 @@
+{
+  "world": {
+    "triangles": 330912,
+    "materials": {
+      "#2e5158": "4656:5d7b494c:7098eb50",
+      "#344039": "2988:cc8fa524:95dd0392",
+      "#345937": "2328:e16d2100:1a7343b0",
+      "#556058": "3336:18ed7994:c94fee30",
+      "#697e7c": "6720:72583824:431eb292",
+      "#737d50": "36:3cb36130:58f91c00",
+      "#989b8e": "1068:ad2bf524:f1b372d8",
+      "#a05039": "3600:487fbdc:8ac86cd8",
+      "#bab8ab": "1204:28ca8348:8df02e34",
+      "#c2d1ce": "108:51884736:d7234ef2",
+      "#c3b599": "84:76f8758:5586ab18",
+      "#c5c3b4": "1204:b185d9e8:8a7154b4",
+      "#c5c6b9": "19140:5ebd9b7e:406a6016",
+      "#d1ae53": "36960:554344a0:8e088ba0",
+      "#d5d1b7": "112464:f9c63738:63763d38",
+      "#d7c6a7": "19620:b8c49472:6a9a931e",
+      "#e8e7d8": "396:d8e6d552:7a213598",
+      "#eee2ce": "600:4b3ea0b6:a936e108",
+      "#ffffff": "12:7b7b1528:5d8d75f0",
+      "City / ": "72:19a413cc:6676cf80",
+      "street/clockmarket_shop · #2e5158": "192:b5cb7a8c:b172bacc",
+      "street/clockmarket_shop · #344039": "144:6e1d9fe8:790809c0",
+      "street/clockmarket_shop · #556058": "96:72c24f0:f85b1170",
+      "street/clockmarket_shop · #989b8e": "48:ffbe1d1c:f288a9dc",
+      "street/clockmarket_shop · #c5c6b9": "372:8934193c:914cf898",
+      "street/clockmarket_shop · #d7c6a7": "1212:c0105454:a2f22fcc",
+      "street/clockmarket_shop · #e8e7d8": "12:e59e8cc:9e1bf018",
+      "street/clockmarket_shop · #eee2ce": "36:4835634c:16b2f7b0",
+      "street/clockmarket_shop · City / ": "16:75365902:3498e8e0",
+      "street/palm · #486239": "86508:c794c527:87313503",
+      "street/palm · #c5bfa0": "8900:6b0990f2:722bdf5e",
+      "street/streetlamp · #556058": "10080:5134ca4c:c4cfa5c",
+      "street/streetlamp · #c5c6b9": "1440:d5546bc4:e3d6c51c",
+      "street/traffic_signal · #344039": "432:ec931158:f08a3558",
+      "street/traffic_signal · #556058": "1728:517ae460:1ffc69d4",
+      "street/traffic_signal · #67a867": "288:25a8c790:f1d154f0",
+      "street/traffic_signal · #782d23": "288:c405ec28:7cb9dc20",
+      "street/traffic_signal · #7a6533": "288:cbb03a8:b2e990c0",
+      "tram/mail_sorting_office · #2e5158": "48:dcff52f0:3b8afe60",
+      "tram/mail_sorting_office · #344039": "36:e9fa534c:1b892f38",
+      "tram/mail_sorting_office · #556058": "24:18d0f62c:b63e52d0",
+      "tram/mail_sorting_office · #989b8e": "12:32c450d8:392f8d9c",
+      "tram/mail_sorting_office · #d7c6a7": "360:ce4171ec:facac5f8",
+      "tram/mail_sorting_office · #eee2ce": "12:519de6e:82174800",
+      "tram/mail_sorting_office · City / ": "4:b9717d8:3c8956f0",
+      "tram/tram_depot · #2e5158": "48:74468ea8:69ed3638",
+      "tram/tram_depot · #556058": "24:95c2bab4:e7243000",
+      "tram/tram_depot · #989b8e": "12:26faea9c:a9c2ffe0",
+      "tram/tram_depot · #c2d1ce": "12:f1fe1878:a1240776",
+      "tram/tram_depot · #c5c6b9": "540:94c222e6:e521b92",
+      "tram/tram_depot · City / ": "4:9b0a0078:c50f3080",
+      "waterfront/press_loading_bay · #2e5158": "48:111389e0:abb70fd0",
+      "waterfront/press_loading_bay · #344039": "36:5f23360:227de300",
+      "waterfront/press_loading_bay · #556058": "24:732e03bc:ae808220",
+      "waterfront/press_loading_bay · #989b8e": "12:6c09e884:a736c2e0",
+      "waterfront/press_loading_bay · #d7c6a7": "420:66c51c3a:79e623f6",
+      "waterfront/press_loading_bay · #eee2ce": "12:df0f924e:a374a29e",
+      "waterfront/press_loading_bay · City / ": "4:709c4380:7394b2f0",
+      "waterfront/spindle_warehouse · #2e5158": "48:bddcfbf0:11c24470",
+      "waterfront/spindle_warehouse · #344039": "36:337a0460:453cbb28",
+      "waterfront/spindle_warehouse · #556058": "24:3ff0667c:50945350",
+      "waterfront/spindle_warehouse · #989b8e": "12:39a2a3f4:87a737a0",
+      "waterfront/spindle_warehouse · #d7c6a7": "408:1626cc80:83074f4c",
+      "waterfront/spindle_warehouse · #eee2ce": "12:303c5b84:c0efa51a",
+      "waterfront/spindle_warehouse · City / ": "4:c15d3044:c2fb2c40"
+    },
+    "colliders": [
+      97,
+      "b0b0fa0d"
+    ],
+    "mapBuildings": [
+      100,
+      "b9e34c21"
+    ],
+    "lamps": [
+      120,
+      "af16045d"
+    ],
+    "placements": [
+      367,
+      "a11223b8"
+    ]
+  },
+  "traffic": {
+    "cars": 30,
+    "marks": {
+      "start": "94651304",
+      "t15": "cbc11f03",
+      "t30": "7c4c8a2f",
+      "t45": "6d9d525e",
+      "t60": "d3b65bd4"
+    },
+    "carLines": 14,
+    "pedestrians": [
+      40,
+      "3fc67b0e"
+    ],
+    "pedestrianXs": [
+      -380,
+      -340,
+      -260,
+      -220,
+      -140,
+      -100,
+      -20,
+      20,
+      100,
+      140,
+      220,
+      260
+    ]
+  },
+  "map": {
+    "minimapAtSpawn": [
+      216,
+      291,
+      "353178ca"
+    ],
+    "minimapAtMarket": [
+      228,
+      303,
+      "c953e07a"
+    ],
+    "minimapAtHarbour": [
+      214,
+      287,
+      "a5be43ad"
+    ],
+    "unfolded": [
+      233,
+      311,
+      "7898eb35"
+    ],
+    "unfoldedZoomed": [
+      233,
+      311,
+      "98325de"
+    ]
+  }
+}

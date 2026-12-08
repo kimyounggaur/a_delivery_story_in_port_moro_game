@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as THREE from 'three';
-import { MISSIONS, WORLD } from './data.js';
+import { MISSIONS } from './data.js';
 import { MissionVisuals, missionMarkerKind } from './missionVisuals.js';
 
 test('mission visuals follow the active stage and stay on the appropriate sidewalks', () => {
@@ -23,14 +23,14 @@ test('mission visuals follow the active stage and stay on the appropriate sidewa
       assert.equal(visuals.group.visible, true);
       assert.equal(signs.length, kind === 'race' ? 2 : 1);
 
-      const centerX = Math.round(x / WORLD.spacing) * WORLD.spacing;
-      const centerZ = Math.round(z / WORLD.spacing) * WORLD.spacing;
+      const centerX = Math.round(x / 120) * 120;
+      const centerZ = Math.round(z / 120) * 120;
       const corners = signs.map(sign => {
         assert.equal(sign.visible, true);
         const dx = sign.position.x - centerX;
         const dz = sign.position.z - centerZ;
-        assert(Math.abs(dx) > WORLD.roadWidth / 2);
-        assert(Math.abs(dz) > WORLD.roadWidth / 2);
+        assert.equal(Math.abs(dx), 34 / 2 + 8);
+        assert.equal(Math.abs(dz), 34 / 2 + 5);
         return [Math.sign(dx), Math.sign(dz)];
       });
       if (kind === 'race') assert.deepEqual(corners, [[1, 1], [-1, -1]]);
