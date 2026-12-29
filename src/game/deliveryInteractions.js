@@ -261,7 +261,7 @@ function buildGateVisual() {
   }
 
   return {
-    root, update(phase, elapsed, committed) {
+    root, groundArrows, update(phase, elapsed, committed) {
       arm.rotation.z = phase === 'closed' ? 0 : phase === 'opening' ? -Math.PI / 2 * clamp(elapsed, 0, 1) : -Math.PI / 2;
       lamp.material.color.set(phase === 'open' ? '#9cdfac' : phase === 'warning' ? '#efd38b' : '#ff9b79');
       alternate.visible = phase === 'open';

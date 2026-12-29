@@ -6,7 +6,7 @@
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0",
-    "test": "node --test src/game/*.test.js",
+    "test": "node --test src/game/*.test.js src/game/gfx/*.test.js",
     "baseline": "node scripts/record-baseline.mjs"
   },
   "keywords": [],
@@ -21,6 +21,7 @@
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
+    "playwright-core": "^1.66.1",
     "tailwindcss": "^4.3.3",
     "vite": "^8.3.0"
   }

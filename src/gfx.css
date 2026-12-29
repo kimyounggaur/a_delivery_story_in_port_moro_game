@@ -1,0 +1,21 @@
+/* 그래픽 시험판(?gfx=1)의 단추 줄. 이 파일은 시험판에서만 내려받는다. */
+.gfx-bar{position:absolute;left:50%;top:104px;transform:translateX(-50%);display:flex;height:44px;border-radius:5px;overflow:hidden;background:#223044e6;border:1px solid #f1d9c333;box-shadow:0 6px 20px #10141940;color:#f3e6d6;pointer-events:auto;z-index:2}
+.gfx-bar>button{display:flex;align-items:center;justify-content:center;width:42px;color:#f3e6d6}
+.gfx-bar>button:not(.gfx-now):active{background:#e9937540}
+.gfx-bar>button:disabled{opacity:.3}
+.gfx-bar>.gfx-now{flex-direction:column;gap:1px;width:104px;padding:0 4px;border-inline:1px solid #f1d9c326}
+.gfx-now strong{font-size:12px;font-weight:600;line-height:1.15;white-space:nowrap}
+.gfx-now b{color:#f0a184;font-weight:800;margin-right:2px}
+.gfx-now small{font-size:9px;line-height:1.2;color:#d5d9dc;white-space:nowrap;font-variant-numeric:tabular-nums}
+.gfx-preparing .gfx-now{animation:gfx-wait 1s ease-in-out infinite alternate}
+@keyframes gfx-wait{to{background:#e993752e}}
+@media(min-width:1600px){.gfx-bar{top:112px}}
+@media(max-width:1150px){.gfx-bar{top:94px}}
+@media(max-width:768px){.gfx-bar{left:16px;top:166px;transform:none}.gfx-bar>button{width:38px}.gfx-bar>.gfx-now{width:98px}}
+@media(max-width:385px){.gfx-bar{left:10px}.gfx-bar>button{width:34px}.gfx-bar>.gfx-now{width:84px;padding:0 1px}.gfx-now small{font-size:8px}}
+@media(max-height:590px) and (min-width:600px){.gfx-bar{left:130px;top:auto;bottom:46px;transform:none}}
+.gfx-row em{font-style:normal;font-size:9px;padding:1px 5px;margin-left:4px;border:1px solid #e9937566;border-radius:3px;color:#f0a184}
+.gfx-choice{display:flex;flex-direction:column;align-items:flex-end;gap:7px}
+.gfx-choice a{display:inline-flex;align-items:center;gap:3px;font-size:10px;color:#e4b7b2;text-decoration:underline;text-underline-offset:3px}
+.gfx-levels>button{min-width:30px;padding:10px 0}
+@media(max-width:768px){.gfx-choice{width:100%;align-items:stretch}.gfx-choice a{align-self:flex-start;padding:4px 0}.gfx-levels>button{min-width:0;padding:12px 0;font-size:11px}}
