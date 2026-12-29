@@ -33,8 +33,8 @@ function trafficLine(t) {
 }
 
 export default class GameEngine {
-  constructor(container, save, callbacks, mapProfile = undefined) {
-    this.mapProfile = mapProfile;
+  constructor(container, save, callbacks, mapProfile = undefined, { gfx = null } = {}) {
+    this.mapProfile = mapProfile; this.gfxOptions = gfx; this.gfx = null;
     this.container = container; this.save = save; this.callbacks = callbacks; this.disposed = false;
     this.keys = new Set(); this.virtualKeys = new Set(); this.paused = false; this.ready = false; this.moving = false;
     this.lastTime = 0; this.time = 0; this.accumulator = 0; this.lastHud = 0; this.lastSave = 0;
@@ -99,6 +99,12 @@ export default class GameEngine {
       await Promise.race([carPromise, new Promise(resolve => { this.assetFallbackTimer = setTimeout(resolve, 12000); })]);
       clearTimeout(this.assetFallbackTimer);
       if (this.disposed) return;
+      // 사실감 리마스터(시험판)는 주소에 gfx=1이 있을 때만 내려받아 만든다. 없으면 this.gfx는 null이고 아래의 this.gfx 줄은 모두 지나간다.
+      if (this.gfxOptions) {
+        const module = await import('./gfx/index.js').catch(error => { console.warn('그래픽 시험 코드를 받지 못해 기존 화면으로 엽니다.', error); });
+        if (this.disposed) return;
+        if (module) this.gfx = new module.Gfx(this, this.gfxOptions);
+      }
       this.setSettings(this.save.settings, false);
       this.bindEvents(); this.resize();
       const portrait = this.camera.aspect < .85;
@@ -312,6 +318,7 @@ export default class GameEngine {
         if (key === 'j') { this.callbacks.onAction('missions'); return; }
         if (key === 'g') { this.callbacks.onAction('garage'); return; }
         if (key === '?' || key === 'f1') { event.preventDefault(); this.callbacks.onAction('help'); return; }
+        if (this.gfx?.handleKey(event)) return;   // 숫자 키 0~9: 그래픽 단계(시험판)
         if (!this.paused) {
           if (key === 'c') this.cycleCamera();
           if (key === 'e') this.toggleVehicle();
@@ -348,6 +355,7 @@ export default class GameEngine {
     if (!this.renderer) return;
     const width = this.container.clientWidth, height = this.container.clientHeight;
     this.renderer.setSize(width, height); this.camera.aspect = width / Math.max(height, 1); this.camera.updateProjectionMatrix(); this.renderDirty = true;
+    this.gfx?.resize();
   }
 
   input(key) { return this.keys.has(key) || this.virtualKeys.has(key); }
@@ -390,7 +398,7 @@ export default class GameEngine {
     if (this.time - this.lastHud > .08) { this.emitHud(); this.lastHud = this.time; }
     this.audio.update(this.speed, this.input('w') || this.input('arrowup'), this.wanted, this.time, this.paused);
     if (!this.paused || this.renderDirty) {
-      this.renderer.render(this.scene, this.camera);
+      if (this.gfx) this.gfx.render(); else this.renderer.render(this.scene, this.camera);
       this.renderDirty = false;
     }
     this.frame = requestAnimationFrame(this.loop);
@@ -446,6 +454,7 @@ export default class GameEngine {
     this.world.ocean.material.uniforms.time.value = this.time;
     if (this.time - this.routeRefresh > 1.5) { this.refreshRoute(); this.routeRefresh = this.time; }
     if (this.time - this.lastSave > 12) { this.persist(); this.lastSave = this.time; }
+    this.gfx?.update(dt);
   }
 
   readGamepad() {
@@ -631,7 +640,7 @@ export default class GameEngine {
     this.drivingCollision = true; this.autoBoostCoast = false;
     if (this.collisionCooldown > 0) return;
     this.cargoCollision = amount >= 5;
-    this.collisionCooldown = .65; this.health = Math.max(0, this.health - amount); this.audio.effect('impact'); this.shake = .18;
+    this.collisionCooldown = .65; this.health = Math.max(0, this.health - amount); this.gfx?.impact(amount); this.audio.effect('impact'); this.shake = .18;
     this.heat += amount * .3;
     for (const p of this.sparkPool) {
       p.life = .25 + this.random() * .4; p.mesh.visible = true;
@@ -1107,6 +1116,7 @@ export default class GameEngine {
     if (this.headlampMaterial) this.headlampMaterial.emissiveIntensity = night ? 4 : 1;
     this.scene.environmentIntensity = night ? .3 : .6;
     this.renderer.toneMappingExposure = night ? 1.2 : .98;
+    this.gfx?.onSettings(clean);
     this.renderDirty = true;
     if (save) this.syncSave();
   }
@@ -1208,6 +1218,7 @@ export default class GameEngine {
       targetDistance: this.target ? Math.round(distance(pos, this.target)) : 0, target: this.target, route: this.routePoints,
       onFoot: this.onFoot, nearCar: this.onFoot && distance(this.footPosition, this.carPosition) < 6,
       carPosition: { x: this.carPosition.x, z: this.carPosition.z }, boosting: this.boosting, moving: !this.intro,
+      ...(this.gfx ? { gfx: this.gfx.hud() } : {}),
       mission: m ? { id: m.id, name: m.name, stage: m.stage, total: m.checkpoints.length, remaining: m.remaining, countdown: m.countdown, objective: m.id === 'circuit' ? `체크포인트 ${Math.min(m.stage + 1, m.checkpoints.length)} / ${m.checkpoints.length}` : m.objectives[m.stage] || m.objectives.at(-1), reward: m.reward } : null,
       police: this.police.map(p => ({ x: p.mesh.position.x, z: p.mesh.position.z })),
       race: this.race?.hud() || null, delivery: this.delivery?.hud() || null,
@@ -1221,6 +1232,7 @@ export default class GameEngine {
     window.removeEventListener('keydown', this.handleKeyDown); window.removeEventListener('keyup', this.handleKeyUp); window.removeEventListener('blur', this.handleBlur);
     document.removeEventListener('visibilitychange', this.handleVisibility); this.container.removeEventListener('pointerdown', this.handlePointer);
     this.resizeObserver?.disconnect();
+    this.gfx?.dispose();
     this.world?.disposeRemaster?.();
     if (this.scene) disposeScene(this.scene); this.environment?.dispose(); this.shadowTexture?.dispose();
     this.renderer?.dispose(); this.renderer?.domElement.remove();

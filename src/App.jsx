@@ -7,6 +7,8 @@ import Minimap from './components/Minimap.jsx';
 import { GaragePanel, HelpPanel, MapPanel, MissionsPanel, PausePanel, ResultPanel, SettingsPanel } from './components/Panels.jsx';
 import { MissionStageIcon } from './components/MissionArt.jsx';
 import Rulebook from './components/Rulebook.jsx';
+import { GfxBar } from './components/GfxLazy.jsx';
+import { readGfx } from './game/gfx/options.js';
 
 const PARCEL_ICON = import.meta.env.BASE_URL + 'remaster/cargo/parcel_icon.png';
 const GATE_LABELS = {
@@ -90,6 +92,7 @@ export default function App() {
   const [welcomeDismissed, setWelcomeDismissed] = useState(false), [radioOpen, setRadioOpen] = useState(false);
   const [showSaved, setShowSaved] = useState(false);
   const timers = useRef(new Set());
+  const [gfx] = useState(() => readGfx(window.location.search));      // 그래픽 시험판(?gfx=1). 없으면 null
 
   const schedule = useCallback((callback, delay) => { const id = setTimeout(() => { callback(); timers.current.delete(id); }, delay); timers.current.add(id); return id; }, []);
   const openPanel = useCallback(next => {
@@ -115,7 +118,7 @@ export default function App() {
         schedule(() => setNotifications(current => current.filter(n => n.id !== notification.id)), 4700);
       },
       onRadio: setStation,
-    }, mapProfile);
+    }, mapProfile, { gfx });
     return () => { for (const t of timers.current) clearTimeout(t); engine.dispose(); engineRef.current = null; };
   }, [openPanel, schedule, mapProfile]);
 
@@ -139,6 +142,7 @@ export default function App() {
     <div className={`hud-layer ${panel ? 'obscured' : ''}`}>
       <div className="session-strip"><div className="session-mode"><span className="status-dot" /><span>{mapProfile.id === 'b' ? (hud.mission ? '후보 A+B · 심부름' : '후보 A+B · 프리뷰') : mapProfile.id === 'a' ? (hud.mission ? '후보 A · 심부름' : '후보 A · 프리뷰') : (hud.mission ? '심부름 중' : '자유 주행')}</span><i /><span className="session-name">{mapProfile.id === 'b' ? <a href="?map=a" aria-label="후보 A 지도에서 다시 시작">후보 A로 돌아가기</a> : mapProfile.id === 'a' ? <a href="?" aria-label="기존 지도에서 다시 시작">기존 지도 돌아가기</a> : '1인 세션'}</span></div><div className="world-weather"><Sun size={17} /><span>{save.settings.time === 'night' ? '22:16' : save.settings.time === 'day' ? '13:24' : '18:42'}</span><i /><span>27°C</span></div></div>
 
+      {hud.gfx && <GfxBar gfx={hud.gfx} engine={engine} />}
       <div className="upper-left-content">
         <div className={`location-heading ${hud.moving ? 'location-compact' : ''}`}><p className="eyebrow"><span className="line-mark" /> 환영합니다</p><h1>포트 모로<span>.</span></h1><p className="city-tagline">거리마다 이야기가 흐릅니다.</p></div>
         <button className="featured-job" onClick={() => openPanel('missions')}><div className="featured-job-icon"><Briefcase size={21} weight="light" /></div><div><span className="eyebrow">{hud.mission ? '현재 심부름' : '새로운 이야기가 기다립니다'}</span><strong>{hud.mission ? hud.mission.name : '마지막 전차'}</strong><span className="job-small-copy">{hud.mission ? hud.mission.objective : '잃어버린 배송 가방을 되찾으세요.'}</span></div><ArrowUpRight size={19} className="job-open" /><div className="featured-job-bottom"><span>{hud.mission ? '심부름 진행 중' : '이야기 심부름'} <i /></span><span>{money(hud.mission?.reward || 12500)} <small>보상</small></span></div></button>
@@ -172,7 +176,7 @@ export default function App() {
     {panel === 'missions' && <MissionsPanel save={save} hud={hud} onStart={startMission} onCancel={() => engine?.abandonMission()} onClose={closePanel} />}
     {panel === 'garage' && <GaragePanel save={save} hud={hud} engine={engine} onClose={closePanel} />}
     {panel === 'map' && <MapPanel hud={hud} engine={engine} onClose={closePanel} onMissions={() => openPanel('missions')} />}
-    {panel === 'settings' && <SettingsPanel save={save} engine={engine} onClose={closePanel} />}
+    {panel === 'settings' && <SettingsPanel save={save} engine={engine} gfx={hud.gfx} onClose={closePanel} />}
     {panel === 'help' && <HelpPanel onClose={closePanel} />}
     {panel === 'rulebook' && <Rulebook onClose={closePanel} mapId={mapProfile.id} />}
     {panel === 'pause' && <PausePanel save={save} hud={hud} onClose={closePanel} onNavigate={openPanel} />}

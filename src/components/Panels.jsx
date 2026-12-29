@@ -4,6 +4,7 @@ import { ArrowUpRight, ArrowRight, X, FlagCheckered, Briefcase, Package, Check, 
 import { MISSIONS, VEHICLES, PAINTS, money, clockTime } from '../game/data.js';
 import { drawMap, mapCanvasToWorld } from '../game/mapDrawing.js';
 import { MissionArt, MissionMarkerGuide, ParcelIcon } from './MissionArt.jsx';
+import { GfxRow } from './GfxLazy.jsx';
 
 const ICONS = { bag: Briefcase, flag: FlagCheckered, package: Package };
 const Key = ({ children }) => <kbd>{children}</kbd>;
@@ -148,7 +149,7 @@ export function MapPanel({ hud, engine, onClose, onMissions }) {
   </PanelFrame>;
 }
 
-export function SettingsPanel({ save, engine, onClose }) {
+export function SettingsPanel({ save, engine, gfx, onClose }) {
   const settings = save.settings;
   const change = (key, value) => engine?.setSettings({ ...settings, [key]: value });
   return <PanelFrame eyebrow="당신에게 맞게" title="플레이 환경" subtitle="편한 오후를 즐겨 보세요." onClose={onClose} className="settings-panel">
@@ -158,6 +159,7 @@ export function SettingsPanel({ save, engine, onClose }) {
       <div className="setting-row"><span>시간대<small>같은 도시, 다른 느낌.</small></span><div className="segmented-control">{[['golden', '노을'], ['day', '낮'], ['night', '밤']].map(([id, label]) => <button key={id} className={settings.time === id ? 'selected' : ''} aria-pressed={settings.time === id} onClick={() => change('time', id)}>{label}</button>)}</div></div>
     </div><div className="settings-group"><h3><GameController size={19} /> 성능과 조작</h3>
       <div className="setting-row"><span>그래픽 품질<small>선명함과 성능의 균형을 맞추세요.</small></span><div className="segmented-control">{['performance', 'balanced', 'ultra'].map(id => <button key={id} className={settings.quality === id ? 'selected' : ''} aria-pressed={settings.quality === id} onClick={() => change('quality', id)}>{{ performance: '성능', balanced: '균형', ultra: '최고' }[id]}</button>)}</div></div>
+      {gfx && <GfxRow gfx={gfx} engine={engine} />}
       <label className="setting-row"><span>조향 감도<small>원하는 코너링 감각을 찾아보세요.</small></span><div className="range-control"><input aria-label="조향 감도" type="range" min="0.6" max="1.6" step="0.1" value={settings.sensitivity} onChange={e => change('sensitivity', +e.target.value)} /><output>{settings.sensitivity.toFixed(1)}×</output></div></label>
       <div className="setting-row"><span>카메라 움직임 줄이기<small>충격 흔들림과 부스트 확대를 끕니다.</small></span><button role="switch" aria-checked={settings.reducedMotion} aria-label="카메라 움직임 줄이기" className={`toggle-switch ${settings.reducedMotion ? 'on' : ''}`} onClick={() => change('reducedMotion', !settings.reducedMotion)}><i /></button></div>
     </div></div><div className="panel-footer"><span><CheckCircle size={14} /> 설정은 자동으로 저장됩니다</span><span> 열린 도로를 위해 만들었습니다</span></div>
